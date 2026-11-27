@@ -1,0 +1,1 @@
+{ "extends": "../tsconfig.json", "compilerOptions": { "outDir": "../build/js", "noEmit": false, "rootDir": "../src" }, "include": ["../src", "./three-shim.d.ts"] }

@@ -1,0 +1,21 @@
+{
+  "name": "long-haul",
+  "version": "1.0.0",
+  "description": "A 3D highway trucking game written in TypeScript with three.js",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "0.160.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.160.0",
+    "typescript": "^5.6.0",
+    "vite": "^5.4.0"
+  }
+}
