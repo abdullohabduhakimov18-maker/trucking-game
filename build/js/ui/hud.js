@@ -1,3 +1,4 @@
+import { PLACE_INFO } from '../core/jobs.js';
 import { clamp, formatClock, formatKm, formatMoney } from '../core/math.js';
 import { KEY_HELP } from './input.js';
 function el(tag, className = '', ...children) {
@@ -8,6 +9,8 @@ function el(tag, className = '', ...children) {
     return node;
 }
 const kbd = (key) => el('kbd', '', key);
+/** The logistmate.uz wordmark as styled text. */
+const wordmark = (size) => el('span', `wordmark ${size}`, el('i', '', '›'), el('b', '', 'logist'), el('em', '', 'mate'), el('span', '', '.uz'));
 class Meter {
     constructor(id) {
         this.fill = el('i');
@@ -20,6 +23,9 @@ class Meter {
     }
 }
 const ARROWS = { left: '↰', right: '↱', straight: '↑', uturn: '↶', arrive: '◎' };
+const TRAILER_NAMES = {
+    box: 'Box trailer', reefer: 'Refrigerated', 'flatbed-timber': 'Flatbed', 'flatbed-steel': 'Flatbed', 'flatbed-pipes': 'Flatbed', tanker: 'Tanker', container: 'Container',
+};
 /** Builds and updates every piece of on-screen UI. */
 export class Hud {
     constructor(root, isTouch, onResume) {
@@ -37,6 +43,7 @@ export class Hud {
         this.status = el('div', 'status');
         this.statusClock = el('b');
         this.statusWeather = el('span');
+        this.statusPlace = el('span');
         this.toastEl = el('div', 'toast');
         this.promptEl = el('div', 'prompt');
         this.speed = el('b');
@@ -53,35 +60,68 @@ export class Hud {
         };
         this.mirrors = [el('div', 'mirror left'), el('div', 'mirror right')];
         this.offerGrid = el('div', 'jobs');
+        this.careerBox = el('div', 'career');
+        this.garage = el('div', 'garage');
         this.resultTitle = el('h2');
+        this.resultStars = el('div', 'stars');
         this.resultRows = el('div');
-        this.resultButton = el('button', 'btn', 'Find next job');
+        this.resultButton = el('button', 'btn', 'Back to the job board');
+        this.introLayer = el('div', 'intro');
+        this.introCaption = el('p', 'caption');
+        this.introStart = el('button', 'btn big', 'Start your shift');
         this.toastTimer = 0;
         this.promptText = '';
         if (isTouch)
             document.body.classList.add('touch');
         this.jobSign.append(el('div', 'to', this.jobDest, this.jobKm), el('div', 'sub', this.jobCargo, this.jobClock));
         this.gps.append(this.gpsArrow, el('div', 'body', this.gpsText, this.gpsDist));
-        this.status.append(this.statusClock, this.statusWeather);
+        this.status.append(this.statusClock, this.statusPlace, this.statusWeather);
         const dash = el('div', 'dash', el('div', 'spd', this.speed, el('span', '', 'km/h')), this.limit, el('div', 'gear', this.gear, this.gearMode), el('div', 'gauges', el('span', '', 'RPM'), this.rpm.root, el('span', '', 'Fuel'), this.fuel.root, el('span', '', 'Air'), this.air.root, el('span', '', 'Damage'), this.damage.root), el('div', 'icons', this.icons.left, this.icons.park, this.icons.eb, this.icons.lights, this.icons.right));
         const help = el('div', 'help', 'Press ', kbd('F1'), ' for controls');
         this.helpCard = el('div', 'overlay hidden', el('div', 'sign res keycard', el('h2', '', 'Controls'), ...KEY_HELP.map(([k, v]) => el('div', 'row', el('span', '', v), el('b', '', k))), el('p', 'small', 'Press F1 or Esc to close')));
         const touchBtn = (label, side) => el('div', `tb ${side}`, label);
         this.touch = { left: touchBtn('◀', 'l1'), right: touchBtn('▶', 'l2'), brake: touchBtn('BRAKE', 'r2'), throttle: touchBtn('GAS', 'r1') };
         const touchLayer = el('div', 'touch-controls', this.touch.left, this.touch.right, this.touch.brake, this.touch.throttle);
-        this.menu = el('div', 'overlay', el('div', 'panel', el('h1', '', 'Long Haul'), el('p', 'lead', 'You start at the Long Haul warehouse. Pick a delivery, pull out of the yard and follow the GPS through the city: left and right turns, traffic lights and busy streets. Stop in the loading zone at the address to complete the job.'), this.offerGrid, el('div', 'keys', 'Press ', kbd('1'), '–', kbd('3'), ' to take a job · ', kbd('F1'), ' for all controls')));
-        this.result = el('div', 'overlay hidden', el('div', 'sign res', this.resultTitle, this.resultRows, el('div', 'actions', this.resultButton)));
+        this.menu = el('div', 'overlay hidden', el('div', 'panel board', el('div', 'boardhead', wordmark('md'), el('h1', '', 'Job board')), el('div', 'boardgrid', el('div', '', el('h3', '', 'Available loads'), this.offerGrid), el('div', 'side', this.careerBox, el('h3', '', 'Garage'), this.garage)), el('div', 'keys', 'Press ', kbd('1'), '–', kbd('6'), ' to take a load · ', kbd('F1'), ' for all controls')));
+        this.result = el('div', 'overlay hidden', el('div', 'sign res', this.resultTitle, this.resultStars, this.resultRows, el('div', 'actions', this.resultButton)));
         const resume = el('button', 'btn', 'Resume');
         resume.addEventListener('click', onResume);
         this.pauseLayer = el('div', 'overlay hidden', el('div', 'sign res centred', el('h2', '', 'Paused'), el('p', '', 'The road will wait.'), resume));
-        root.append(...this.mirrors, this.jobSign, this.gps, this.cash, this.status, this.toastEl, this.promptEl, dash, this.minimap, help, touchLayer, this.menu, this.result, this.pauseLayer, this.helpCard);
+        this.introLayer.append(el('div', 'introbrand', wordmark('lg'), el('div', 'presents', 'presents')), el('h1', 'introtitle', 'Long Haul'), el('p', 'introsub', 'City streets · country roads · the Chimgan mountains · the frozen Charvak lake'), this.introCaption, el('div', 'introactions', this.introStart, el('span', 'small', 'or press Enter')));
+        root.append(...this.mirrors, this.jobSign, this.gps, this.cash, this.status, this.toastEl, this.promptEl, dash, this.minimap, help, touchLayer, this.menu, this.result, this.pauseLayer, this.helpCard, this.introLayer);
     }
-    showOffers(offers, onPick) {
+    // ---------------------------------------------------------------- intro
+    onIntroStart(fn) { this.introStart.addEventListener('click', fn); }
+    setIntroCaption(text) {
+        this.introCaption.classList.remove('show');
+        void this.introCaption.offsetWidth;
+        this.introCaption.textContent = text;
+        this.introCaption.classList.add('show');
+    }
+    endIntro() { this.introLayer.classList.add('gone'); document.body.classList.remove('in-intro'); }
+    beginIntro() { document.body.classList.add('in-intro'); }
+    // ---------------------------------------------------------------- job board
+    showMenu(offers, career, handlers) {
+        const lvl = career.level;
         this.offerGrid.replaceChildren(...offers.map((o, i) => {
+            const locked = o.level > lvl;
             const row = (label, value) => el('div', 'row', el('span', '', label), el('b', '', value));
-            const card = el('button', 'sign', el('span', 'k', String(i + 1)), el('div', 'tier', ['Nearby', 'Across town', 'Far side'][i] ?? ''), el('div', 'd', o.business), el('div', 'addr', o.zone.address), row(o.cargo, `${o.tonnes} t`), row('Distance', `about ${o.km} km`), row('Deliver within', formatClock(o.deadline / 60) + ' h'), row('Pays', formatMoney(o.pay)));
-            card.addEventListener('click', () => onPick(i));
+            const info = PLACE_INFO[o.depot.place];
+            const card = el('button', `sign offer${locked ? ' locked' : ''}`, el('span', 'k', locked ? `Level ${o.level}` : String(i + 1)), el('div', 'tier', `${o.depot.place} · ${info?.blurb ?? ''}`), el('div', 'd', o.depot.name), row(`${o.cargo.name} · ${o.cargo.tonnes} t`, TRAILER_NAMES[o.cargo.trailer] ?? ''), row('Distance', `about ${formatKm(o.metres)} km`), row('Deliver within', `${formatClock(o.deadline / 60)} h`), row('Pays', formatMoney(o.pay)));
+            card.disabled = locked;
+            if (!locked)
+                card.addEventListener('click', () => handlers.pick(i));
             return card;
+        }));
+        const p = career.progress;
+        const bar = el('div', 'xpbar', el('i'));
+        bar.firstChild.style.width = `${clamp(p.fraction * 100, 0, 100)}%`;
+        this.careerBox.replaceChildren(el('div', 'lvl', el('b', '', `Level ${lvl}`), el('span', '', `${career.data.deliveries} deliveries`)), bar, el('div', 'small', `${p.toNext} XP to level ${lvl + 1}`), el('div', 'money', formatMoney(career.data.money)));
+        this.garage.replaceChildren(...career.upgrades().map((u) => {
+            const btn = el('button', 'btn small', u.cost === null ? (u.max === 1 ? 'Fitted' : 'Maxed') : `Buy ${formatMoney(u.cost)}`);
+            btn.disabled = u.cost === null || career.data.money < u.cost;
+            btn.addEventListener('click', () => handlers.buy(u.id));
+            return el('div', 'upgrade', el('div', '', el('b', '', u.name), el('div', 'small', u.detail)), btn);
         }));
         this.result.classList.add('hidden');
         this.menu.classList.remove('hidden');
@@ -90,9 +130,10 @@ export class Hud {
         this.menu.classList.add('hidden');
         this.result.classList.add('hidden');
     }
-    showResult(title, rows, onNext, success = true) {
+    showResult(title, stars, rows, onNext) {
         this.resultTitle.textContent = title;
-        this.resultTitle.classList.toggle('success', success);
+        this.resultTitle.classList.add('success');
+        this.resultStars.textContent = '★'.repeat(stars) + '☆'.repeat(5 - stars);
         this.resultRows.replaceChildren(...rows.map(([k, v], i) => el('div', i === rows.length - 1 ? 'row tot' : 'row', el('span', '', k), el('b', '', v))));
         this.resultButton.onclick = onNext;
         this.result.classList.remove('hidden');
@@ -134,8 +175,9 @@ export class Hud {
         this.gpsText.textContent = text;
         this.gpsDist.textContent = distance;
     }
-    setStatus(clock, weather) {
+    setStatus(clock, place, weather) {
         this.statusClock.textContent = clock;
+        this.statusPlace.textContent = place;
         this.statusWeather.textContent = weather;
     }
     tick(dt) {
@@ -164,9 +206,9 @@ export class Hud {
         this.cash.textContent = formatMoney(d.money);
         if (job) {
             const remaining = job.deadline - job.elapsed;
-            this.jobDest.textContent = job.business;
+            this.jobDest.textContent = job.depot.name;
             this.jobKm.textContent = metresLeft >= 1000 ? `${formatKm(metresLeft)} km` : `${Math.round(metresLeft / 10) * 10} m`;
-            this.jobCargo.textContent = `${job.zone.address} · ${job.cargo}`;
+            this.jobCargo.textContent = `${job.cargo.name} · ${job.cargo.tonnes} t · bay ${job.bay}`;
             this.jobClock.textContent = remaining >= 0 ? `${formatClock(remaining / 60)} h left` : `Late ${formatClock(-remaining / 60)} h`;
             this.jobClock.classList.toggle('late', remaining < 0);
         }

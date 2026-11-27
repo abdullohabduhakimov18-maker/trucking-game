@@ -1,43 +1,45 @@
 import * as THREE from 'three';
 import {
-  City, DIR_VEC, GATE_HALF, axisOf, dirBetween, headingOf, nodePos, rightOf, signalAt, step, streetName, turnOf,
-  type Dir, type Node,
+  CITY_HALF, City, DIR_VEC, LINES, axisOf, headingOf, lineAt, nodePos, rightOf, signalAt, step, streetName, type Dir, type Rect,
 } from './core/city';
-import { CITY_LIMIT, LANE_W, ROAD_HALF, SIM_HZ, STOP_LINE, TIME_SCALE } from './core/config';
+import { CITY_LIMIT, CURB_HEIGHT, LANE_W, PITCH, ROAD_HALF, SIM_HZ, STOP_LINE, TIME_SCALE } from './core/config';
+import { Career } from './core/career';
+import { rigInBay, type Depot } from './core/depot';
 import { Environment } from './core/environment';
 import { setMaxAnisotropy } from './core/gfx';
-import { acceptOffer, makeOffers, settle, type Job, type JobOffer } from './core/jobs';
+import { PLACE_INFO, acceptOffer, makeOffers, settle, type Job, type JobOffer } from './core/jobs';
 import { formatClock, formatMoney, wrapAngle } from './core/math';
+import { Navigator, type Guidance } from './core/navigator';
+import { smoothstep } from './core/noise';
+import { LAKE, ROAD_LANE, Region } from './core/region';
 import { EngineAudio } from './ui/audio';
-import { Hud, type GpsArrow } from './ui/hud';
+import { Hud } from './ui/hud';
 import { Input, type Controls } from './ui/input';
 import { Minimap } from './ui/minimap';
+import { RoadTraffic } from './vehicles/roadTraffic';
 import { Traffic } from './vehicles/traffic';
 import { Truck } from './vehicles/truck';
 import { CityMesh } from './world/cityMesh';
+import { Countryside } from './world/countryside';
+import { buildDepot } from './world/depots';
 import { Horizon } from './world/horizon';
-import { DeliveryMarker } from './world/marker';
+import { BayMarker } from './world/marker';
 import { Pedestrians } from './world/pedestrians';
 import { Atmosphere } from './world/sky';
+import { Terrain } from './world/terrain';
 
-type State = 'menu' | 'driving' | 'paused' | 'result';
+type State = 'intro' | 'menu' | 'driving' | 'paused' | 'result';
 enum CameraMode { Chase, Cab, High }
 
-const SAVE_KEY = 'longhaul-money';
 const STEP = 1 / SIM_HZ;
 const TRUCK_RADIUS = 1.3;
-
-function loadMoney(): number {
-  try { return Number(localStorage.getItem(SAVE_KEY)) || 0; } catch { return 0; }
-}
-function saveMoney(value: number): void {
-  try { localStorage.setItem(SAVE_KEY, String(Math.round(value))); } catch { /* storage unavailable */ }
-}
+const YARD_LIMIT = 10;
 
 /** A side mirror: a camera on the cab, rendered small and shown flipped like a real mirror. */
 interface Mirror { camera: THREE.PerspectiveCamera; target: THREE.WebGLRenderTarget; scene: THREE.Scene; side: -1 | 1 }
 
-interface Guidance { arrow: GpsArrow; text: string; distance: number; route: Array<{ x: number; z: number }>; remaining: number }
+/** One camera move of the opening flyover. */
+interface Shot { from: THREE.Vector3; to: THREE.Vector3; lookFrom: THREE.Vector3; lookTo: THREE.Vector3; seconds: number; caption: string }
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -49,19 +51,28 @@ export class Game {
   private readonly minimap: Minimap;
   private readonly env = new Environment();
   private readonly city = new City();
+  private readonly region = new Region();
+  private readonly nav: Navigator;
+  private readonly career = new Career();
+  private readonly allDepots: Depot[];
 
   private readonly truck: Truck;
   private readonly traffic: Traffic;
+  private readonly roadTraffic: RoadTraffic;
   private readonly cityMesh: CityMesh;
+  private readonly countryside: Countryside;
+  private readonly terrain: Terrain;
   private readonly horizon: Horizon;
   private readonly pedestrians: Pedestrians;
-  private readonly marker: DeliveryMarker;
+  private readonly marker: BayMarker;
   private readonly atmosphere: Atmosphere;
+  private readonly nightMaterials: THREE.MeshStandardMaterial[] = [];
 
-  private state: State = 'menu';
+  private state: State = 'intro';
   private job: Job | null = null;
   private offers: JobOffer[] = [];
-  private money = loadMoney();
+  /** The depot the rig is parked at between jobs. */
+  private here: Depot;
   private simTime = 0;
 
   // Rule tracking.
@@ -74,6 +85,11 @@ export class Game {
   private lastBlink = false;
   private guide: Guidance | null = null;
   private guideTimer = 0;
+
+  // Intro.
+  private shots: Shot[] = [];
+  private shotIndex = -1;
+  private shotTime = 0;
 
   // Camera and mirrors.
   private cameraMode = CameraMode.Chase;
@@ -106,35 +122,46 @@ export class Game {
     this.renderer.toneMappingExposure = 0.62;
     setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
 
+    this.nav = new Navigator(this.city, this.region);
+    this.allDepots = [...this.city.depots, ...this.region.depots];
+    this.here = this.city.hub;
+
     this.atmosphere = new Atmosphere(this.scene, this.renderer);
     this.horizon = new Horizon(this.scene);
+    this.terrain = new Terrain(this.scene, this.region);
     this.cityMesh = new CityMesh(this.scene, this.city);
+    this.city.depots.forEach((d, i) => this.scene.add(buildDepot(d, i === 0)));
+    this.countryside = new Countryside(this.scene, this.region, this.nightMaterials);
     this.pedestrians = new Pedestrians(this.scene, this.city);
-    this.marker = new DeliveryMarker(this.scene);
+    this.marker = new BayMarker(this.scene);
     this.truck = new Truck(this.scene);
-    const start = this.city.warehouse.start;
+    const start = this.here.start;
     this.truck.place(start.x, start.z, start.heading);
+    this.applyCareer();
     this.traffic = new Traffic(this.scene);
     this.traffic.reset(start.x, start.z);
+    this.roadTraffic = new RoadTraffic(this.scene, this.region);
     this.mirrors = ([-1, 1] as const).map((side) => this.makeMirror(side));
 
     this.hud = new Hud(uiRoot, this.input.isTouchDevice, () => this.setPaused(false));
-    this.minimap = new Minimap(this.hud.minimap, this.city);
+    this.minimap = new Minimap(this.hud.minimap, this.city, this.region);
     const unlock = () => this.audio.unlock();
     this.input.bindTouchButton(this.hud.touch.left, 'left', unlock);
     this.input.bindTouchButton(this.hud.touch.right, 'right', unlock);
     this.input.bindTouchButton(this.hud.touch.brake, 'brake', unlock);
     this.input.bindTouchButton(this.hud.touch.throttle, 'throttle', unlock);
     this.input.onPress((code) => this.onKey(code));
+    this.hud.onIntroStart(() => this.endIntro());
 
     addEventListener('resize', () => this.resize());
     addEventListener('blur', () => this.setPaused(true));
     this.resize();
     this.cameraHeading = start.heading;
+    this.countryside.update(start.x, start.z, true);
+    this.beginIntro();
     this.syncWorld(0, 1);
-    this.openMenu();
 
-    void document.fonts?.ready.then(() => this.truck.paintTrailer(this.job?.cargo ?? null));
+    void document.fonts?.ready.then(() => this.truck.setTrailer(this.truck.trailerKind, this.job?.cargo.name ?? null));
   }
 
   start(): void {
@@ -151,31 +178,106 @@ export class Game {
 
   /** Test hooks (used only by automated test drives). */
   debug() {
-    return { truck: this.truck, city: this.city, env: this.env, state: () => this.state, job: () => this.job, money: () => this.money, guidance: () => this.guidance() };
+    return {
+      truck: this.truck, city: this.city, region: this.region, env: this.env, career: this.career, nav: this.nav,
+      state: () => this.state, job: () => this.job, offers: () => this.offers, here: () => this.here,
+      guidance: () => this.guide, skipIntro: () => this.endIntro(), take: (i: number) => this.startJob(i),
+      teleport: (x: number, z: number, heading: number) => { this.truck.place(x, z, heading); this.guide = null; },
+    };
+  }
+
+  private applyCareer(): void {
+    this.truck.torqueScale = this.career.torqueScale;
+    this.truck.brakeScale = this.career.brakeScale;
+  }
+
+  // ---------------------------------------------------------------- intro
+
+  private beginIntro(): void {
+    const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    const g = (x: number, z: number) => this.region.ground(x, z);
+    const hub = this.city.hub, s = hub.start;
+    const town = this.region.depots.find((d) => d.place === 'Chirchiq')!;
+    const ski = this.region.depots.find((d) => d.place === 'Chimgan')!;
+    const fish = this.region.depots.find((d) => d.place === 'Charvak Lake')!;
+    const centre = (d: Depot) => ({ x: (d.lot.x0 + d.lot.x1) / 2, z: (d.lot.z0 + d.lot.z1) / 2 });
+    const tc = centre(town), kc = centre(ski), fc = centre(fish);
+    this.shots = [
+      { from: v(-900, 380, 900), to: v(-300, 170, 420), lookFrom: v(0, 0, 0), lookTo: v(s.x, 0, s.z), seconds: 6, caption: 'A city of eight by eight blocks, traffic lights and rush hour' },
+      { from: v(900, 120, 120), to: v(tc.x - 500, g(tc.x - 500, tc.z) + 90, tc.z + 160), lookFrom: v(1800, 0, -150), lookTo: v(tc.x, g(tc.x, tc.z), tc.z), seconds: 6, caption: 'Country roads east to the industrial town of Chirchiq' },
+      { from: v(LAKE.x + 900, LAKE.level + 140, LAKE.z + 700), to: v(LAKE.x + 300, LAKE.level + 60, LAKE.z + 250), lookFrom: v(LAKE.x, LAKE.level, LAKE.z), lookTo: v(fc.x, LAKE.level, fc.z), seconds: 6, caption: 'Across the frozen Charvak lake on the ice road' },
+      { from: v(kc.x - 1600, g(kc.x - 1600, kc.z + 1400) + 420, kc.z + 1400), to: v(kc.x - 500, g(kc.x - 500, kc.z + 400) + 160, kc.z + 400), lookFrom: v(3300, 500, -5700), lookTo: v(kc.x, g(kc.x, kc.z), kc.z), seconds: 6.5, caption: 'Up the snowy Chimgan pass, where every gram of grip counts' },
+      { from: v(s.x + 90, 60, s.z + 120), to: v(s.x + 22, 9, s.z + 26), lookFrom: v(s.x, 0, s.z), lookTo: v(s.x, 2.5, s.z - 6), seconds: 5.5, caption: 'Your rig is waiting at the logistmate.uz hub' },
+    ];
+    this.state = 'intro';
+    this.shotIndex = -1;
+    this.shotTime = 0;
+    this.hud.beginIntro();
+  }
+
+  private updateIntro(dt: number): void {
+    if (this.shotIndex < 0 || this.shotTime >= this.shots[this.shotIndex].seconds) {
+      this.shotIndex++;
+      this.shotTime = 0;
+      if (this.shotIndex >= this.shots.length) { this.endIntro(); return; }
+      this.hud.setIntroCaption(this.shots[this.shotIndex].caption);
+    }
+    this.shotTime += dt;
+    const shot = this.shots[this.shotIndex];
+    const k = smoothstep(0, 1, this.shotTime / shot.seconds);
+    this.camera.position.lerpVectors(shot.from, shot.to, k);
+    this.lookAt.lerpVectors(shot.lookFrom, shot.lookTo, k);
+    this.camera.lookAt(this.lookAt);
+  }
+
+  private endIntro(): void {
+    if (this.state !== 'intro') return;
+    this.hud.endIntro();
+    this.audio.unlock();
+    this.cameraPos.copy(this.camera.position);
+    this.openMenu();
   }
 
   // ---------------------------------------------------------------- jobs
 
   private openMenu(): void {
     this.state = 'menu';
-    this.offers = makeOffers(this.city, this.truck.x, this.truck.z);
-    this.hud.showOffers(this.offers, (i) => this.startJob(i));
+    const from = this.here;
+    this.offers = makeOffers(this.allDepots, from, (d) => {
+      const g = this.nav.guide(from.start.x, from.start.z, from.start.heading, d, 1);
+      return Math.max(g.remaining, Math.hypot(d.gate.x - from.gate.x, d.gate.z - from.gate.z) * 1.2);
+    });
+    this.showBoard();
+  }
+
+  private showBoard(): void {
+    this.hud.showMenu(this.offers, this.career, {
+      pick: (i) => this.startJob(i),
+      buy: (id) => {
+        if (this.career.buy(id)) { this.applyCareer(); this.hud.toast('Fitted in the garage', 1.6); }
+        this.showBoard();
+      },
+    });
   }
 
   private startJob(index: number): void {
     const offer = this.offers[index];
     if (!offer || this.state !== 'menu') return;
+    if (offer.level > this.career.level) { this.hud.toast(`Reach level ${offer.level} to take loads to ${offer.depot.place}`, 2.5); return; }
     this.job = acceptOffer(offer);
     this.truck.damage = 0;
     this.truck.parkingBrake = true;
-    this.truck.paintTrailer(offer.cargo);
-    this.marker.show(offer.zone, offer.business);
+    this.truck.fuel = 100;
+    this.truck.setTrailer(offer.cargo.trailer, offer.cargo.name);
+    this.marker.show(offer.depot, offer.bay);
     this.hud.hideMenus();
     this.hud.setJob(this.job);
     this.state = 'driving';
     this.guide = null;
     this.audio.unlock();
-    this.hud.toast(`Deliver ${offer.cargo.toLowerCase()} to ${offer.business}, ${offer.zone.address}`, 4);
+    this.hud.toast(`${offer.cargo.name} (${offer.cargo.tonnes} t) to ${offer.depot.name}, bay ${offer.bay}`, 4);
+    const info = PLACE_INFO[offer.depot.place];
+    if (offer.depot.place !== 'City' && info) setTimeout(() => this.hud.toast(info.blurb, 3), 4200);
   }
 
   private finishJob(): void {
@@ -183,9 +285,15 @@ export class Game {
     if (!job) return;
     const s = settle(job, this.truck.damage);
     const fines = job.fines.reduce((a, f) => a + f.amount, 0);
-    this.money += s.net;
+    const levelBefore = this.career.level;
+    const c = this.career.data;
+    c.money += s.net;
+    c.xp += s.xp;
+    c.deliveries += 1;
+    this.career.save();
     const rows: Array<[string, string]> = [
-      ['Delivered to', `${job.business}, ${job.zone.address}`],
+      ['Delivered to', `${job.depot.name}, bay ${job.bay}`],
+      ['Cargo', `${job.cargo.name}, ${job.cargo.tonnes} t`],
       ['Time taken', `${formatClock(job.elapsed / 60)} of ${formatClock(job.deadline / 60)} h`],
       ['Job pay', formatMoney(job.pay)],
       [`Cargo damage (${Math.round(this.truck.damage)}%)`, formatMoney(-s.damageCut)],
@@ -193,16 +301,17 @@ export class Game {
       ['Truck repair', formatMoney(-s.repair)],
     ];
     for (const f of job.fines) rows.push([`Fine: ${f.reason} (paid)`, formatMoney(-f.amount)]);
-    rows.push(['You earned', formatMoney(s.net - fines)], ['Bank balance', formatMoney(this.money)]);
-    saveMoney(this.money);
+    rows.push(['Experience', `+${s.xp} XP`]);
+    if (this.career.level > levelBefore) rows.push(['Promotion!', `Level ${this.career.level}: new destinations unlocked`]);
+    rows.push(['You earned', formatMoney(s.net - fines)], ['Bank balance', formatMoney(c.money)]);
+    this.here = job.depot;
     this.truck.damage = 0;
     this.job = null;
     this.marker.hide();
-    this.truck.paintTrailer(null);
     this.hud.setJob(null);
     this.hud.prompt('');
     this.state = 'result';
-    this.hud.showResult(s.late ? 'Delivery complete (late)' : 'Delivery complete!', rows, () => this.openMenu());
+    this.hud.showResult(s.late ? 'Delivered, but late' : 'Delivery complete!', s.stars, rows, () => this.openMenu());
   }
 
   private fine(key: string, reason: string, amount: number, cooldown = 20): void {
@@ -210,7 +319,7 @@ export class Game {
     if (!job) return;
     if ((this.fineCooldown.get(key) ?? -999) > this.simTime) return;
     this.fineCooldown.set(key, this.simTime + cooldown);
-    this.money -= amount;
+    this.career.data.money -= amount;
     job.fines.push({ reason, amount });
     this.hud.toast(`Fined ${formatMoney(amount)}: ${reason}`, 3);
   }
@@ -226,6 +335,10 @@ export class Game {
 
   private onKey(code: string): void {
     const tr = this.truck;
+    if (this.state === 'intro') {
+      if (code === 'Enter' || code === 'Space' || code === 'Escape' || code === 'NumpadEnter') this.endIntro();
+      return;
+    }
     const driving = this.state === 'driving';
     switch (code) {
       case 'F1': this.hud.toggleHelp(); break;
@@ -236,8 +349,9 @@ export class Game {
       case 'KeyM': this.audio.muted = !this.audio.muted; this.hud.toast(this.audio.muted ? 'Sound off' : 'Sound on', 1.2); break;
       case 'Minus': case 'NumpadSubtract': this.hud.toast(`Volume ${Math.round(this.audio.adjustVolume(-0.1) * 100)}%`, 1); break;
       case 'Equal': case 'NumpadAdd': this.hud.toast(`Volume ${Math.round(this.audio.adjustVolume(0.1) * 100)}%`, 1); break;
-      case 'Digit1': case 'Digit2': case 'Digit3': if (this.state === 'menu') this.startJob(Number(code.slice(5)) - 1); break;
-      default: break;
+      default:
+        if (this.state === 'menu' && /^Digit[1-6]$/.test(code)) this.startJob(Number(code.slice(5)) - 1);
+        break;
     }
     if (!driving) return;
     switch (code) {
@@ -259,31 +373,65 @@ export class Game {
     }
   }
 
-  /** Puts the rig back on the nearest street lane, facing along it. */
+  private inCity(x: number, z: number, margin = 0): boolean { return Math.max(Math.abs(x), Math.abs(z)) < CITY_HALF + margin; }
+
+  private depotAt(x: number, z: number): Depot | null { return this.city.depotAt(x, z) ?? this.region.depotAt(x, z); }
+
+  /** Puts the rig back on the nearest road lane, facing along it. */
   private recover(): void {
     const tr = this.truck;
     if (Math.abs(tr.speed) > 1) { this.hud.toast('Stop first to recover', 1.5); return; }
-    const loc = this.city.locate(tr.x, tr.z, tr.heading);
-    if (loc.kind === 'yard') { const s = this.city.warehouse.start; tr.place(s.x, s.z, s.heading); return; }
-    const d: Dir = loc.kind === 'segment' ? loc.dir : 0;
-    const node = loc.kind === 'segment' ? loc.node : step(loc.node, d);
-    const p = nodePos(node);
-    const [dx, dz] = DIR_VEC[d];
-    const [rx, rz] = rightOf(d);
-    const back = Math.max(STOP_LINE + 18, Math.min(110, loc.distance + 0));
-    const lane = ROAD_HALF - LANE_W / 2;
-    tr.place(p.x - dx * back + rx * lane, p.z - dz * back + rz * lane, headingOf(d));
-    this.hud.toast('Recovered onto the street', 1.5);
+    const yard = this.depotAt(tr.x, tr.z);
+    if (yard) { const s = yard.start; tr.place(s.x, s.z, s.heading); this.hud.toast('Recovered in the yard', 1.5); return; }
+    if (this.inCity(tr.x, tr.z, 10)) {
+      const loc = this.city.locate(tr.x, tr.z, tr.heading);
+      let d: Dir = loc.kind === 'segment' ? loc.dir : (([0, 1, 2, 3] as Dir[]).reduce((b, k) => (Math.cos(headingOf(k) - tr.heading) > Math.cos(headingOf(b) - tr.heading) ? k : b), 0 as Dir));
+      let node = loc.kind === 'segment' ? loc.node : step(loc.node, d);
+      if (node.i < 0 || node.j < 0 || node.i >= LINES || node.j >= LINES) { d = ((d + 2) % 4) as Dir; node = step(loc.node, d); }
+      const p = nodePos(node);
+      const [dx, dz] = DIR_VEC[d];
+      const [rx, rz] = rightOf(d);
+      const back = Math.max(STOP_LINE + 18, Math.min(PITCH - STOP_LINE - 18, loc.distance));
+      const lane = ROAD_HALF - LANE_W / 2;
+      tr.place(p.x - dx * back + rx * lane, p.z - dz * back + rz * lane, headingOf(d));
+    } else {
+      const near = this.region.nearest(tr.x, tr.z, 2000);
+      if (!near) { const s = this.here.start; tr.place(s.x, s.z, s.heading); return; }
+      const p = near.road.at(near.t);
+      const dir = Math.cos(wrapAngle(tr.heading - p.heading)) >= 0 ? 1 : -1;
+      const h = dir > 0 ? p.heading : p.heading + Math.PI;
+      tr.place(p.x + Math.cos(h) * ROAD_LANE / 2, p.z - Math.sin(h) * ROAD_LANE / 2, h);
+    }
+    this.guide = null;
+    this.hud.toast('Recovered onto the road', 1.5);
   }
 
   // ---------------------------------------------------------------- simulation
 
   private readonly onSlide = (): void => {
     this.shake = Math.max(this.shake, 0.3);
-    if (this.slideCooldown <= 0) { this.hud.toast('Too fast for this corner!', 1.6); this.slideCooldown = 3; }
+    if (this.slideCooldown <= 0) {
+      const ice = this.region.onIce(this.truck.x, this.truck.z);
+      this.hud.toast(ice ? 'Sliding on the ice! Ease off' : 'Too fast for this corner!', 1.6);
+      this.slideCooldown = 3;
+    }
   };
 
   private readonly onWarning = (message: string): void => { this.hud.toast(message, 2.5); };
+
+  /** Height of the driving surface: kerbs in the city, terrain, roads and ice outside. */
+  private readonly height = (x: number, z: number): number => {
+    if (this.inCity(x, z, 12)) return this.city.isRaised(x, z) ? CURB_HEIGHT : 0;
+    return this.region.surface(x, z);
+  };
+
+  private grip(): number {
+    const tr = this.truck;
+    if (this.inCity(tr.x, tr.z, 40)) return this.env.grip;
+    // Snow and ice outside town; rain matters less on a frozen surface.
+    const surface = this.region.grip(tr.x, tr.z, tr.y, this.career.data.winterTyres);
+    return Math.min(this.env.grip, 1) * surface;
+  }
 
   private hit(damage: number, message: string): void {
     this.truck.damage = Math.min(100, this.truck.damage + damage);
@@ -296,17 +444,21 @@ export class Game {
     this.accumulator += dt;
     let steps = 0;
     const controls = this.input.read();
+    const tr = this.truck;
     while (this.accumulator >= STEP && steps < 12) {
       if (this.state === 'driving') this.simulate(STEP, controls);
-      else this.traffic.step(STEP, this.truck.bodyCircles(), this.truck.x, this.truck.z);
+      else {
+        this.traffic.step(STEP, tr.bodyCircles(), tr.x, tr.z, this.holdTraffic());
+        this.roadTraffic.step(STEP, tr.bodyCircles(), tr.x, tr.z);
+      }
       this.accumulator -= STEP;
       steps++;
     }
     if (steps === 12) this.accumulator = 0;
     this.env.step(dt);
     if (this.state === 'driving') this.feedback(controls);
+    if (this.state === 'intro') this.updateIntro(dt);
 
-    const tr = this.truck;
     this.audio.update({
       rpm: tr.rpm, throttle: tr.throttle, horn: controls.horn, driving: this.state === 'driving',
       engineBrake: tr.engineBrake && tr.throttle < 0.05 && tr.speed > 1.5 && !tr.reverse ? 1 : 0,
@@ -315,7 +467,7 @@ export class Game {
     if (tr.blinkOn !== this.lastBlink) { this.lastBlink = tr.blinkOn; if (this.state === 'driving') this.audio.tick(); }
     if (tr.airRelease) this.audio.airHiss();
 
-    this.pedestrians.update(dt, this.clock, tr.bodyCircles());
+    if (this.inCity(tr.x, tr.z, 300) || this.state === 'intro') this.pedestrians.update(dt, this.clock, tr.bodyCircles());
     this.syncWorld(dt, this.accumulator / STEP);
     this.hud.tick(dt);
     this.hudTimer -= dt;
@@ -329,14 +481,14 @@ export class Game {
     this.simTime += dt;
     const before = { x: tr.x, z: tr.z, heading: tr.heading };
     tr.step(dt, controls, {
-      tonnes: job.tonnes, grip: this.env.grip,
-      raised: (x, z) => this.city.isRaised(x, z),
+      tonnes: job.cargo.tonnes, grip: this.grip(), height: this.height,
       onSlide: this.onSlide, onWarning: this.onWarning,
     });
-    this.collideBuildings();
+    this.collideSolids();
     const body = tr.bodyCircles();
     this.traffic.step(dt, body, tr.x, tr.z, this.holdTraffic());
-    const impact = this.traffic.collide(body, tr.speed);
+    this.roadTraffic.step(dt, body, tr.x, tr.z);
+    const impact = Math.max(this.traffic.collide(body, tr.speed), this.roadTraffic.collide(body, tr.speed));
     // Nudges at walking pace are not worth a claim; real knocks are.
     if (impact > 1.5) { this.hit((impact - 1.2) * 1.4, 'Collision!'); tr.speed *= 0.6; }
     this.hitCooldown -= dt;
@@ -345,19 +497,24 @@ export class Game {
     if (tr.indicator === 'left' || tr.indicator === 'hazard') this.lastIndicated.left = this.simTime;
     if (tr.indicator === 'right' || tr.indicator === 'hazard') this.lastIndicated.right = this.simTime;
     this.checkRules(before, dt);
-    if (this.inLoadingZone() && Math.abs(tr.speed) < 0.2 && tr.parkingBrake) { this.finishJob(); return; }
+    if (this.inBay() && Math.abs(tr.speed) < 0.2 && tr.parkingBrake) { this.finishJob(); return; }
     if (tr.damage >= 100) {
-      this.hud.toast('The truck is badly damaged: towed back to the warehouse', 3);
-      const s = this.city.warehouse.start;
+      this.hud.toast('The truck is badly damaged: towed back to the depot', 3);
+      const s = this.here.start;
       tr.place(s.x, s.z, s.heading);
       tr.damage = 60;
     }
   }
 
-  /** Buildings, fences and the warehouse are solid; the rig slides along them. */
-  private collideBuildings(): void {
+  private solidsNear(x: number, z: number): Rect[] {
+    const out = this.inCity(x, z, 60) ? this.city.solidsNear(x, z) : [];
+    return this.inCity(x, z, -60) ? out : [...out, ...this.region.solidsNear(x, z)];
+  }
+
+  /** Buildings, fences and warehouses are solid; the rig slides along them. */
+  private collideSolids(): void {
     const tr = this.truck;
-    const solids = this.city.solidsNear(tr.x, tr.z);
+    const solids = this.solidsNear(tr.x, tr.z);
     let worst = 0;
     for (let pass = 0; pass < 2; pass++) {
       for (const c of tr.bodyCircles()) {
@@ -383,172 +540,146 @@ export class Game {
         }
       }
     }
-    if (worst > 2) this.hit((worst - 1.8) * 2, 'Hit a building!');
+    if (worst > 2) this.hit((worst - 1.8) * 2, 'Hit a wall!');
     else if (worst > 0.4 && this.hitCooldown <= 0) { this.hud.toast('Scraping the wall: back up and swing wider', 1.6); this.hitCooldown = 1.6; }
+  }
+
+  /** Speed limit for the truck here, km/h. */
+  private limit(x: number, z: number): number {
+    if (this.depotAt(x, z)) return YARD_LIMIT;
+    if (this.inCity(x, z, 20)) return CITY_LIMIT;
+    return this.region.limit(x, z);
   }
 
   /** Red lights, signalling, speeding, pavements and lane discipline. */
   private checkRules(before: { x: number; z: number; heading: number }, dt: number): void {
     const tr = this.truck;
-    const loc = this.city.locate(tr.x, tr.z, tr.heading);
-    // Front of the cab crossing a stop line on red.
     const fx = -Math.sin(tr.heading), fz = -Math.cos(tr.heading);
-    const frontPrev = { x: before.x + fx * 3.2, z: before.z + fz * 3.2 };
-    const front = { x: tr.x + fx * 3.2, z: tr.z + fz * 3.2 };
-    const near = this.city.locate(front.x, front.z, tr.heading);
-    if (near.kind === 'box' && tr.speed > 1) {
-      const p = nodePos(near.node);
-      for (const d of [0, 1, 2, 3] as Dir[]) {
-        const [dx, dz] = DIR_VEC[d];
-        if (fx * dx + fz * dz < 0.7) continue;
-        const a0 = (frontPrev.x - p.x) * dx + (frontPrev.z - p.z) * dz;
-        const a1 = (front.x - p.x) * dx + (front.z - p.z) * dz;
-        if (a0 < -STOP_LINE && a1 >= -STOP_LINE && signalAt(near.node.i, near.node.j, axisOf(d), this.traffic.time) === 'red') {
-          this.fine('red', 'Ran a red light', 200, 8);
+    const city = this.inCity(tr.x, tr.z, 10);
+
+    if (city) {
+      const loc = this.city.locate(tr.x, tr.z, tr.heading);
+      // Front of the cab crossing a stop line on red.
+      const frontPrev = { x: before.x + fx * 3.2, z: before.z + fz * 3.2 };
+      const front = { x: tr.x + fx * 3.2, z: tr.z + fz * 3.2 };
+      const near = this.city.locate(front.x, front.z, tr.heading);
+      if (near.kind === 'box' && tr.speed > 1) {
+        const p = nodePos(near.node);
+        for (const d of [0, 1, 2, 3] as Dir[]) {
+          const [dx, dz] = DIR_VEC[d];
+          if (fx * dx + fz * dz < 0.7) continue;
+          const a0 = (frontPrev.x - p.x) * dx + (frontPrev.z - p.z) * dz;
+          const a1 = (front.x - p.x) * dx + (front.z - p.z) * dz;
+          if (a0 < -STOP_LINE && a1 >= -STOP_LINE && signalAt(near.node.i, near.node.j, axisOf(d), this.traffic.time) === 'red') {
+            this.fine('red', 'Ran a red light', 200, 8);
+          }
         }
       }
-    }
-
-    // Turning without signalling: compare heading entering and leaving each intersection.
-    if (loc.kind === 'box') {
-      if (this.boxEntryHeading === null) this.boxEntryHeading = tr.heading;
-    } else if (this.boxEntryHeading !== null) {
-      const turn = wrapAngle(tr.heading - this.boxEntryHeading);
-      this.boxEntryHeading = null;
-      if (Math.abs(turn) > 0.9 && tr.speed > 0.5) {
-        const dir = turn > 0 ? 'left' : 'right';
-        if (this.simTime - this.lastIndicated[dir] > 8) this.fine('signal', `Turned ${dir} without signalling`, 60, 6);
+      // Turning without signalling: compare heading entering and leaving each intersection.
+      if (loc.kind === 'box') {
+        if (this.boxEntryHeading === null) this.boxEntryHeading = tr.heading;
+      } else if (this.boxEntryHeading !== null) {
+        const turn = wrapAngle(tr.heading - this.boxEntryHeading);
+        this.boxEntryHeading = null;
+        if (Math.abs(turn) > 0.9 && tr.speed > 0.5) {
+          const dir = turn > 0 ? 'left' : 'right';
+          if (this.simTime - this.lastIndicated[dir] > 8) this.fine('signal', `Turned ${dir} without signalling`, 60, 6);
+        }
       }
+      // Driving on the pavement (cab wheels up on the kerb).
+      this.pavementTime = this.city.isRaised(tr.x, tr.z) && Math.abs(tr.speed) > 1 ? this.pavementTime + dt : 0;
+      if (this.pavementTime > 1.2) this.fine('pavement', 'Drove on the pavement', 100, 15);
+      // Wrong side of the street, away from intersections.
+      if (loc.kind === 'segment' && loc.distance > STOP_LINE + 6) {
+        const p = nodePos(loc.node);
+        const [rx, rz] = rightOf(loc.dir);
+        const across = (tr.x - p.x) * rx + (tr.z - p.z) * rz;
+        this.wrongSideTime = across < -0.8 && tr.speed > 2 ? this.wrongSideTime + dt : 0;
+      } else this.wrongSideTime = 0;
+    } else {
+      this.pavementTime = 0;
+      this.boxEntryHeading = null;
+      const near = this.depotAt(tr.x, tr.z) ? null : this.region.nearest(tr.x, tr.z, 12);
+      if (near) {
+        const p = near.road.at(near.t);
+        const dir = Math.cos(wrapAngle(tr.heading - p.heading)) >= 0 ? 1 : -1;
+        this.wrongSideTime = near.l * dir < -0.8 && tr.speed > 3 ? this.wrongSideTime + dt : 0;
+      } else this.wrongSideTime = 0;
     }
+    if (this.wrongSideTime > 3) this.fine('wrong-side', 'Driving on the wrong side of the road', 150, 20);
 
-    // Speeding.
-    const limit = this.city.inYard(tr.x, tr.z) ? 10 : CITY_LIMIT;
+    // Speeding (police radar outside town, cameras in the city).
+    const limit = this.limit(tr.x, tr.z);
     this.speedingTime = tr.kmh > limit + 6 ? this.speedingTime + dt : 0;
     if (this.speedingTime > 3) this.fine('speed', `Speeding: ${Math.round(tr.kmh)} in a ${limit} zone`, 120, 30);
-
-    // Driving on the pavement (cab wheels up on the kerb).
-    this.pavementTime = this.city.isRaised(tr.x, tr.z) && Math.abs(tr.speed) > 1 ? this.pavementTime + dt : 0;
-    if (this.pavementTime > 1.2) this.fine('pavement', 'Drove on the pavement', 100, 15);
-
-    // Wrong side of the street, away from intersections.
-    if (loc.kind === 'segment' && loc.distance > STOP_LINE + 6) {
-      const p = nodePos(loc.node);
-      const [rx, rz] = rightOf(loc.dir);
-      const across = (tr.x - p.x) * rx + (tr.z - p.z) * rz;
-      this.wrongSideTime = across < -0.8 && tr.speed > 2 ? this.wrongSideTime + dt : 0;
-    } else this.wrongSideTime = 0;
-    if (this.wrongSideTime > 3) this.fine('wrong-side', 'Driving on the wrong side of the road', 150, 20);
   }
 
   /**
-   * While the rig is in the yard or pulling out of the gate, a yard marshal holds traffic on the
+   * While the rig is in a city depot or pulling out of its gate, a yard marshal holds traffic on the
    * street outside: invisible markers across both carriageways each side of the gate.
    */
   private holdTraffic(): Array<{ x: number; z: number }> {
-    const tr = this.truck, w = this.city.warehouse;
-    const nearGate = Math.abs(tr.x - w.gateX) < GATE_HALF + 40 && tr.z > w.house.z1 && tr.z < w.gateZ + 2 * ROAD_HALF + 8;
-    if (!nearGate && !this.city.inYard(tr.x, tr.z)) return [];
-    const street = w.gateZ + ROAD_HALF; // centreline of the street outside the gate
+    const tr = this.truck;
+    const d = this.city.depots.find((dp) => dp.lot && (this.city.depotAt(tr.x, tr.z) === dp || Math.hypot(tr.x - dp.gate.x, tr.z - dp.gate.z) < 34));
+    if (!d) return [];
+    const ns = d.gateSide === 'north' || d.gateSide === 'south';
     const out: Array<{ x: number; z: number }> = [];
-    for (const side of [-1, 1]) for (let l = -ROAD_HALF + 1; l < ROAD_HALF; l += 2) out.push({ x: w.gateX + side * (GATE_HALF + 30), z: street + l });
+    if (ns) {
+      const zs = lineAt(Math.round((d.gate.z + CITY_HALF) / PITCH));
+      for (const side of [-1, 1]) for (let l = -ROAD_HALF + 1; l < ROAD_HALF; l += 2) out.push({ x: d.gate.x + side * (d.gateHalf + 30), z: zs + l });
+    } else {
+      const xs = lineAt(Math.round((d.gate.x + CITY_HALF) / PITCH));
+      for (const side of [-1, 1]) for (let l = -ROAD_HALF + 1; l < ROAD_HALF; l += 2) out.push({ x: xs + l, z: d.gate.z + side * (d.gateHalf + 30) });
+    }
     return out;
   }
 
-  /** The whole rig is parked inside the loading zone. */
-  private inLoadingZone(): boolean {
+  /** The whole rig is inside the job's bay. */
+  private inBay(): boolean {
     const job = this.job;
     if (!job) return false;
-    const z = job.zone;
-    const [dx, dz] = DIR_VEC[z.dir];
-    const [rx, rz] = rightOf(z.dir);
-    return this.truck.bodyCircles().every((c) => {
-      const along = (c.x - z.x) * dx + (c.z - z.z) * dz;
-      const across = (c.x - z.x) * rx + (c.z - z.z) * rz;
-      return Math.abs(along) < z.length / 2 + 1 && Math.abs(across) < 2.6;
-    });
+    return rigInBay(job.depot.bays[job.bay - 1], this.truck.bodyCircles());
   }
 
   // ---------------------------------------------------------------- guidance and HUD
 
-  /** Turn-by-turn directions to the loading zone, recomputed as the truck moves. */
-  private guidance(): Guidance | null {
-    const job = this.job, tr = this.truck;
-    if (!job) return null;
-    const zone = job.zone;
-    const target = { x: zone.x, z: zone.z };
-    const loc = this.city.locate(tr.x, tr.z, tr.heading);
-    const here = { x: tr.x, z: tr.z };
-    const toZone = Math.hypot(zone.x - tr.x, zone.z - tr.z);
-
-    const describe = (node: Node, inDir: Dir, distance: number): Guidance => {
-      // Already on the destination block, heading the right way.
-      if (node.i === zone.b.i && node.j === zone.b.j && inDir === zone.dir) {
-        return { arrow: 'arrive', text: `${job.business} is on your right: stop in the loading zone`, distance: toZone, route: [here, target], remaining: toZone };
-      }
-      const path = this.city.route(node, inDir, zone.b, zone.dir);
-      if (!path) return { arrow: 'uturn', text: 'Turn around when it is safe', distance: 0, route: [here, target], remaining: toZone };
-      const points = [here, nodePos(node), ...path.map(nodePos)];
-      points[points.length - 1] = target;
-      let dir = inDir, at = node, dist = distance;
-      for (let k = 0; k < path.length; k++) {
-        const out = dirBetween(at, path[k]);
-        const turn = turnOf(dir, out);
-        if (turn !== 0) {
-          const name = streetName(at, out);
-          return { arrow: turn < 0 ? 'left' : 'right', text: `Turn ${turn < 0 ? 'left' : 'right'} onto ${name}`, distance: dist, route: points, remaining: distance + path.length * 130 };
-        }
-        dist += 130;
-        dir = out;
-        at = path[k];
-        if (at.i === zone.a.i && at.j === zone.a.j && dir === zone.dir) break;
-      }
-      return { arrow: 'straight', text: `Continue on ${streetName(node, inDir)}: ${job.business} ahead on the right`, distance: dist, route: points, remaining: distance + path.length * 130 };
-    };
-
-    if (loc.kind === 'yard') {
-      // Out of the gate: which way along the street?
-      const gate = this.city.warehouse;
-      const gateNodeWest = { i: gate.block.bi, j: gate.block.bj + 1 };
-      const gateNodeEast = { i: gate.block.bi + 1, j: gate.block.bj + 1 };
-      const east = this.city.route(gateNodeEast, 0, zone.b, zone.dir);
-      const west = this.city.route(gateNodeWest, 2, zone.b, zone.dir);
-      const goEast = !west || (east !== null && east.length <= west.length);
-      const name = streetName(gateNodeEast, 0);
-      // Facing south out of the gate, east is to the left.
-      const g = describe(goEast ? gateNodeEast : gateNodeWest, goEast ? 0 : 2, 65);
-      return { ...g, arrow: goEast ? 'left' : 'right', text: `Leave the yard and turn ${goEast ? 'left' : 'right'} onto ${name}`, distance: Math.max(0, gate.gateZ - tr.z) };
+  private placeName(x: number, z: number): string {
+    const d = this.depotAt(x, z);
+    if (d) return d.name;
+    if (this.inCity(x, z, 10)) {
+      const loc = this.city.locate(x, z, this.truck.heading);
+      return loc.kind === 'segment' ? streetName(loc.node, loc.dir) : 'City centre';
     }
-    if (loc.kind === 'segment') return describe(loc.node, loc.dir, loc.distance);
-    if (loc.kind === 'box') {
-      // In an intersection: guide from the exit we are heading for.
-      const d = ([0, 1, 2, 3] as Dir[]).reduce((best, k) => (Math.cos(headingOf(k) - tr.heading) > Math.cos(headingOf(best) - tr.heading) ? k : best), 0 as Dir);
-      const next = step(loc.node, d);
-      return describe(next, d, 130);
-    }
-    return { arrow: 'uturn', text: 'Get back onto the street', distance: 0, route: [here, target], remaining: toZone };
+    const near = this.region.nearest(x, z, 80);
+    if (!near) return 'Off road';
+    return near.road.section(near.t)?.name ?? near.road.name;
   }
 
   private updateHud(): void {
     const tr = this.truck;
+    const job = this.job;
     this.guideTimer -= 0.08;
-    if (this.job && (this.guideTimer <= 0 || !this.guide)) { this.guide = this.guidance(); this.guideTimer = 0.4; }
-    const g = this.job ? this.guide : null;
-    this.hud.setMirrors(this.mirrorsOn && this.state !== 'menu' && this.state !== 'result');
+    if (job && (this.guideTimer <= 0 || !this.guide)) { this.guide = this.nav.guide(tr.x, tr.z, tr.heading, job.depot, job.bay); this.guideTimer = 0.4; }
+    const g = job ? this.guide : null;
+    const showMirrors = this.mirrorsOn && (this.state === 'driving' || this.state === 'paused');
+    this.hud.setMirrors(showMirrors);
     this.hud.update({
-      kmh: tr.kmh, limit: this.city.inYard(tr.x, tr.z) ? 10 : CITY_LIMIT, gear: tr.gearLabel, automatic: tr.automatic, rpm: tr.rpm,
-      fuel: tr.fuel, air: tr.air, damage: tr.damage, money: this.money,
+      kmh: tr.kmh, limit: this.limit(tr.x, tr.z), gear: tr.gearLabel, automatic: tr.automatic, rpm: tr.rpm,
+      fuel: tr.fuel, air: tr.air, damage: tr.damage, money: this.career.data.money,
       indicatorLeft: tr.blinkOn && (tr.indicator === 'left' || tr.indicator === 'hazard'),
       indicatorRight: tr.blinkOn && (tr.indicator === 'right' || tr.indicator === 'hazard'),
       parkingBrake: tr.parkingBrake, engineBrake: tr.engineBrake, lights: tr.lights,
-    }, this.job, g?.remaining ?? 0);
+    }, job, g?.remaining ?? 0);
     if (g) {
       const d = g.distance;
       this.hud.setGps(g.arrow, g.text, d < 5 ? '' : d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d / 10) * 10} m`);
     }
-    const weather = this.env.rain > 0.4 ? 'Rain' : this.env.cloud > 0.5 ? 'Overcast' : this.env.darkness > 0.5 ? 'Clear night' : 'Clear';
-    this.hud.setStatus(`Day ${this.env.day} · ${this.env.clock}`, weather);
+    const snowy = !this.inCity(tr.x, tr.z, 200) && this.region.snow(tr.x, tr.z, tr.y) > 0.5;
+    const weather = this.env.rain > 0.4 ? (snowy ? 'Snow' : 'Rain') : this.env.cloud > 0.5 ? 'Overcast' : this.env.darkness > 0.5 ? 'Clear night' : snowy ? 'Frosty' : 'Clear';
+    this.hud.setStatus(`Day ${this.env.day} · ${this.env.clock}`, this.placeName(tr.x, tr.z), weather);
     const p = tr.pose();
-    this.minimap.draw(p.x, p.z, p.heading, g?.route ?? [], this.job ? { x: this.job.zone.x, z: this.job.zone.z } : null);
+    const bay = job ? job.depot.bays[job.bay - 1] : null;
+    this.minimap.draw(p.x, p.z, p.heading, g?.route ?? [], bay ? { x: bay.x, z: bay.z } : null);
   }
 
   /** Context prompts, most important first. */
@@ -558,18 +689,26 @@ export class Game {
     const say = (text: string) => this.hud.prompt(text);
     if (tr.parkingBrake && controls.throttle) return say('Release the parking brake: Space');
     if (tr.air < 5.5) return say(`Low air pressure ${tr.air.toFixed(1)} bar: ease off the brakes`);
-    if (this.inLoadingZone()) return say(Math.abs(tr.speed) > 0.2 ? 'In the loading zone: stop' : 'Apply the parking brake (Space) to deliver');
-    const toZone = Math.hypot(job.zone.x - tr.x, job.zone.z - tr.z);
-    if (toZone < 60) return say('Pull fully into the yellow loading zone on the right');
+    if (this.inBay()) return say(Math.abs(tr.speed) > 0.2 ? `In bay ${job.bay}: stop` : 'Apply the parking brake (Space) to deliver');
+    const yard = this.depotAt(tr.x, tr.z);
+    if (yard === job.depot) return say(`Line the whole rig up inside bay ${job.bay} (forwards or reversing), then stop`);
     if (this.wrongSideTime > 1) return say('Keep to the right-hand side of the road');
     if (this.pavementTime > 0.4) return say('You are on the pavement!');
-    // The light ahead.
-    const loc = this.city.locate(tr.x, tr.z, tr.heading);
-    if (loc.kind === 'segment' && loc.distance < 70 && tr.speed > 0.5) {
-      const light = signalAt(loc.node.i, loc.node.j, axisOf(loc.dir), this.traffic.time);
-      if (light !== 'green') return say(light === 'amber' ? 'Amber light: stop if you safely can' : 'Red light: stop at the line');
+    if (this.inCity(tr.x, tr.z, 5)) {
+      const loc = this.city.locate(tr.x, tr.z, tr.heading);
+      if (loc.kind === 'segment' && loc.distance < 70 && tr.speed > 0.5) {
+        const light = signalAt(loc.node.i, loc.node.j, axisOf(loc.dir), this.traffic.time);
+        if (light !== 'green') return say(light === 'amber' ? 'Amber light: stop if you safely can' : 'Red light: stop at the line');
+      }
+    } else {
+      if (this.region.onIce(tr.x, tr.z)) {
+        if (tr.kmh > 33) return say('Ice road: 30 km/h, no sudden braking or steering');
+      } else if (!this.career.data.winterTyres && this.region.snow(tr.x, tr.z, tr.y) > 0.5 && tr.kmh > 25) {
+        return say('Snow on the road: take it slowly (winter tyres are in the garage)');
+      }
+      if (tr.pitch < -0.05 && tr.speed > 8 && !tr.engineBrake) return say('Steep descent: switch the engine brake on (B)');
     }
-    if (this.guide && this.guide.distance < 90 && (this.guide.arrow === 'left' || this.guide.arrow === 'right')) {
+    if (this.guide && this.guide.distance < 120 && (this.guide.arrow === 'left' || this.guide.arrow === 'right')) {
       const dir = this.guide.arrow;
       if (this.simTime - this.lastIndicated[dir] > 1) return say(`Signal ${dir} (${dir === 'left' ? 'Q' : 'E'}) before you turn, and swing wide with the trailer`);
     }
@@ -595,7 +734,7 @@ export class Game {
     const r = this.renderer;
     r.shadowMap.needsUpdate = true;
     r.render(this.scene, this.camera);
-    if (!this.mirrorsOn || this.state === 'menu' || this.state === 'result') return;
+    if (!this.mirrorsOn || (this.state !== 'driving' && this.state !== 'paused')) return;
     const rects = this.hud.mirrorRects();
     if (rects.length < 2) return;
     const cab = this.truck.cab;
@@ -649,17 +788,28 @@ export class Game {
   private syncWorld(dt: number, alpha: number): void {
     const tr = this.truck;
     this.clock += dt;
-    tr.sync(alpha, this.env.darkness);
-    this.traffic.sync(alpha, this.env.darkness);
-    this.cityMesh.update(this.traffic.time, this.env.darkness);
+    const night = this.env.darkness;
+    tr.sync(alpha, night);
+    this.traffic.sync(alpha, night);
+    this.roadTraffic.sync(alpha, night);
+    this.cityMesh.update(this.traffic.time, night);
+    for (const m of this.nightMaterials) m.emissiveIntensity = night * 1.6;
     this.updateCamera(dt, alpha);
+    tr.setInterior(this.cameraMode === CameraMode.Cab && this.state === 'driving');
     const p = tr.pose(alpha);
+    // The world streams in around whatever the camera is looking at.
+    const focus = this.state === 'intro' ? this.lookAt : new THREE.Vector3(p.x, p.y, p.z);
+    const fx = this.state === 'intro' ? (this.camera.position.x + focus.x) / 2 : focus.x;
+    const fz = this.state === 'intro' ? (this.camera.position.z + focus.z) / 2 : focus.z;
+    this.terrain.update(fx, fz);
+    this.countryside.update(fx, fz);
     this.marker.update(this.clock, p.x, p.z);
-    this.atmosphere.update(dt, this.env, p.x, p.y, p.z, this.camera);
+    this.atmosphere.update(dt, this.env, focus.x, focus.y, focus.z, this.camera);
     this.horizon.follow(this.camera);
   }
 
   private updateCamera(dt: number, alpha: number): void {
+    if (this.state === 'intro') return;
     const tr = this.truck;
     const { x, y, z, heading, trailerHeading } = tr.pose(alpha);
     const ease = (rate: number) => 1 - Math.exp(-dt * rate);
@@ -673,9 +823,10 @@ export class Game {
     if (this.state === 'menu' || this.state === 'result') {
       this.orbit += dt * 0.08;
       const mx = x + Math.sin(heading) * 7, mz = z + Math.cos(heading) * 7;
-      cam.position.set(mx + Math.sin(this.orbit + heading) * 30, y + 9, mz + Math.cos(this.orbit + heading) * 30);
+      const want = new THREE.Vector3(mx + Math.sin(this.orbit + heading) * 30, y + 9, mz + Math.cos(this.orbit + heading) * 30);
+      this.cameraPos.lerp(want, ease(2));
+      cam.position.copy(this.cameraPos);
       cam.lookAt(mx, y + 2.5, mz);
-      this.cameraPos.copy(cam.position);
       this.cameraHeading = heading;
       return;
     }
@@ -686,7 +837,7 @@ export class Game {
       // Glance into the turn, as a driver does.
       const look = Math.max(-0.45, Math.min(0.45, -tr.steer * 0.45));
       cam.position.set(x + lx * c + lz * s + sx * 0.3, y + ly + sy * 0.3, z - lx * s + lz * c);
-      cam.lookAt(x + lx * c - 60 * Math.sin(heading + look), y + 2.6, z - lx * s - 60 * Math.cos(heading + look));
+      cam.lookAt(x + lx * c - 60 * Math.sin(heading + look), y + 2.6 + Math.tan(tr.pitch) * 60, z - lx * s - 60 * Math.cos(heading + look));
       this.cameraPos.copy(cam.position);
       this.cameraHeading = heading;
       return;
@@ -697,7 +848,10 @@ export class Game {
     const high = this.cameraMode === CameraMode.High || tr.reverse;
     const dist = high ? 34 : 22 + Math.min(1, tr.kmh / 60) * 3;
     const height = high ? 22 : 7;
-    const want = new THREE.Vector3(x + Math.sin(this.cameraHeading) * dist, y + height, z + Math.cos(this.cameraHeading) * dist);
+    const wx = x + Math.sin(this.cameraHeading) * dist, wz = z + Math.cos(this.cameraHeading) * dist;
+    // Never let the chase camera dip into a hillside behind the rig.
+    const wy = Math.max(y + height, this.height(wx, wz) + 2.5);
+    const want = new THREE.Vector3(wx, wy, wz);
     this.cameraPos.lerp(want, ease(4));
     cam.position.set(this.cameraPos.x + sx, this.cameraPos.y + sy, this.cameraPos.z);
     this.lookAt.set(x - Math.sin(this.cameraHeading) * (high ? 4 : 18), y + (high ? 1 : 3.2), z - Math.cos(this.cameraHeading) * (high ? 4 : 18));

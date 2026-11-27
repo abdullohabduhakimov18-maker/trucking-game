@@ -1,74 +1,62 @@
 import * as THREE from 'three';
-import { DIR_VEC, headingOf, rightOf, type LoadingZone } from '../core/city';
-import { CURB_HEIGHT, LANE_W, ROAD_HALF } from '../core/config';
-import { FONT, MAT, PaintedTexture, PartBuilder, paintSignPanel, signMaterial } from '../core/gfx';
+import type { Bay, Depot } from '../core/depot';
+import { FONT, PaintedTexture } from '../core/gfx';
 
-/** The active delivery: a painted loading zone, a beacon visible from afar, and the business's sign. */
-export class DeliveryMarker {
+/** The bay to park in at the destination depot: a glowing outline, its number and a beacon seen from afar. */
+export class BayMarker {
   private readonly group = new THREE.Group();
-  private readonly zoneTex = new PaintedTexture(128, 1024);
-  private readonly signTex = new PaintedTexture(512, 256);
+  private readonly tex = new PaintedTexture(256, 1024);
+  private readonly plate: THREE.Mesh;
   private readonly beacon: THREE.Mesh;
-  private readonly zone: THREE.Mesh;
-  private readonly sign: THREE.Group;
+  private readonly arrow: THREE.Mesh;
+  private bay: Bay | null = null;
+  private baseY = 0;
 
   constructor(scene: THREE.Scene) {
-    this.zoneTex.paint((ctx, w, h) => {
-      ctx.strokeStyle = '#ffcc00'; ctx.lineWidth = 10; ctx.strokeRect(6, 6, w - 12, h - 12);
-      ctx.save(); ctx.translate(w / 2, h / 2); ctx.rotate(-Math.PI / 2);
-      ctx.fillStyle = '#ffcc00'; ctx.font = FONT(900, 64); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('LOADING ZONE', 0, 0);
-      ctx.restore();
-      for (let y = 40; y < h - 40; y += 70) if (Math.abs(y - h / 2) > 230) { ctx.fillStyle = 'rgba(255,204,0,.8)'; ctx.fillRect(20, y, w - 40, 8); }
-    });
-    this.zone = new THREE.Mesh(new THREE.PlaneGeometry(LANE_W, 34).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({
-      map: this.zoneTex.texture, transparent: true, depthWrite: false, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4,
+    this.plate = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
+      map: this.tex.texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, fog: false,
     }));
-    this.zone.position.y = 0.02;
-    this.zone.receiveShadow = true;
-    this.beacon = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 60, 24, 1, true), new THREE.MeshBasicMaterial({
+    this.beacon = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 90, 24, 1, true), new THREE.MeshBasicMaterial({
       color: 0xffcc00, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
     }));
-    this.beacon.position.y = 30;
-    const posts = new PartBuilder()
-      .cylinder(0.08, 0.08, 4.2, MAT.galvanised, { x: -1.6, y: 2.1 }, 8)
-      .cylinder(0.08, 0.08, 4.2, MAT.galvanised, { x: 1.6, y: 2.1 }, 8)
-      .build();
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(4, 2), signMaterial(this.signTex.texture));
-    face.position.set(0, 3.4, 0.1);
-    this.sign = new THREE.Group();
-    this.sign.add(posts, face);
-    this.group.add(this.zone, this.beacon, this.sign);
+    // A big arrow over the bay, pointing down.
+    this.arrow = new THREE.Mesh(new THREE.ConeGeometry(1.3, 2.6, 4).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0xffcc00, fog: false }));
+    this.group.add(this.plate, this.beacon, this.arrow);
     this.group.visible = false;
     scene.add(this.group);
   }
 
-  show(zone: LoadingZone, business: string): void {
-    const h = headingOf(zone.dir);
-    this.zone.position.set(zone.x, 0.02, zone.z);
-    this.zone.rotation.y = h;
-    this.beacon.position.set(zone.x, 30, zone.z);
-    // The business sign stands on the pavement at the start of the zone, facing arriving traffic.
-    const [dx, dz] = DIR_VEC[zone.dir];
-    const [rx, rz] = rightOf(zone.dir);
-    const fromLane = ROAD_HALF - LANE_W / 2;
-    this.sign.position.set(zone.x - dx * 17 + rx * (ROAD_HALF + 1.8 - fromLane), CURB_HEIGHT, zone.z - dz * 17 + rz * (ROAD_HALF + 1.8 - fromLane));
-    this.sign.rotation.y = h;
-    this.signTex.paint((ctx, w, hh) => {
-      paintSignPanel(ctx, w, hh, 8, '#1f2a24');
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffcc00'; ctx.font = FONT(900, 48); ctx.fillText(business, w / 2, 96);
-      ctx.fillStyle = '#fff'; ctx.font = FONT(700, 34); ctx.fillText(zone.address, w / 2, 152);
-      ctx.font = FONT(600, 28); ctx.fillText('Deliveries: loading zone ahead', w / 2, 206);
+  show(depot: Depot, bayNumber: number): void {
+    const bay = depot.bays[bayNumber - 1];
+    this.bay = bay;
+    this.baseY = depot.y;
+    this.tex.paint((ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = 'rgba(255,204,0,.16)'; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#ffcc00'; ctx.lineWidth = 14; ctx.setLineDash([60, 30]); ctx.strokeRect(10, 10, w - 20, h - 20);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ffcc00'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = FONT(900, 150); ctx.fillText(String(bay.n), w / 2, h / 2);
+      ctx.font = FONT(800, 40); ctx.fillText('PARK HERE', w / 2, h / 2 + 130);
     });
+    const alongX = bay.along === 'x';
+    // The texture's long side runs down the bay.
+    this.plate.scale.set(bay.width, 1, bay.length);
+    this.plate.rotation.y = alongX ? Math.PI / 2 : 0;
+    this.plate.position.set(bay.x, depot.y + 0.05, bay.z);
+    this.beacon.position.set(bay.x, depot.y + 45, bay.z);
+    this.arrow.position.set(bay.x, depot.y + 7, bay.z);
     this.group.visible = true;
   }
 
-  hide(): void { this.group.visible = false; }
+  hide(): void { this.group.visible = false; this.bay = null; }
 
   update(time: number, truckX: number, truckZ: number): void {
-    if (!this.group.visible) return;
-    const near = Math.hypot(this.beacon.position.x - truckX, this.beacon.position.z - truckZ);
-    (this.beacon.material as THREE.MeshBasicMaterial).opacity = (0.12 + 0.08 * Math.sin(time * 3)) * Math.min(1, near / 60);
+    if (!this.group.visible || !this.bay) return;
+    const near = Math.hypot(this.bay.x - truckX, this.bay.z - truckZ);
+    (this.beacon.material as THREE.MeshBasicMaterial).opacity = (0.14 + 0.08 * Math.sin(time * 3)) * Math.min(1, near / 50);
+    this.arrow.visible = near > 12;
+    this.arrow.position.y = this.baseY + 7 + Math.sin(time * 2.5) * 0.5;
+    this.arrow.rotation.y = time * 1.5;
   }
 }

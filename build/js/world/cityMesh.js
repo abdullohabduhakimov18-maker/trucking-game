@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { AVENUES, DIR_VEC, GATE_HALF, LINES, STREETS, axisOf, inBounds, lineAt, nodePos, rightOf, signalAt, step, } from '../core/city.js';
+import { AVENUES, DIR_VEC, LINES, STREETS, axisOf, inBounds, lineAt, nodePos, rightOf, signalAt, step, } from '../core/city.js';
 import { CURB_HEIGHT, LANE_W, ROAD_HALF, SIDEWALK, STOP_LINE } from '../core/config.js';
-import { FONT, MAT, PaintedTexture, PartBuilder, emissive, glowTexture, normalMapFromHeight, paint, paintSignPanel, registerWetSurface, signMaterial, standard, tileNoise, } from '../core/gfx.js';
+import { FONT, MAT, PaintedTexture, PartBuilder, emissive, glowTexture, normalMapFromHeight, paintSignPanel, registerWetSurface, signMaterial, standard, tileNoise, } from '../core/gfx.js';
 import { fbm } from '../core/noise.js';
 import { seededRandom } from '../core/noise.js';
 import { broadleafGeometry } from './vegetation.js';
@@ -274,7 +274,6 @@ export class CityMesh {
         this.buildBuildings();
         this.buildFurniture();
         this.buildSignals();
-        this.buildWarehouse();
         scene.add(this.group);
     }
     buildStreets() {
@@ -327,10 +326,8 @@ export class CityMesh {
         const rnd = seededRandom(5);
         for (const b of this.city.blocks) {
             const c = b.curb;
-            if (b.kind === 'warehouse') {
-                yard.flat({ x0: c.x0 - 0.01, z0: c.z0 - 0.01, x1: c.x1 + 0.01, z1: c.z1 + 0.01 }, 0.01, 6);
-                continue;
-            }
+            if (b.kind === 'depot')
+                continue; // paved by the depot itself
             tops.flat(c, CURB_HEIGHT, 2.4);
             boxWalls(curbs, c, -0.05, CURB_HEIGHT, 1, 0, 1);
             if (b.kind === 'park') {
@@ -548,66 +545,6 @@ export class CityMesh {
                 }
             }
         this.group.add(poles.build(true, false), lamps.build(false, false), names.build(false, false));
-    }
-    buildWarehouse() {
-        const w = this.city.warehouse;
-        const h = w.house;
-        const b = new PartBuilder();
-        const clad = new PaintedTexture(512, 256, (ctx, cw, ch) => {
-            ctx.fillStyle = '#c3c9ce';
-            ctx.fillRect(0, 0, cw, ch);
-            for (let x = 0; x < cw; x += 8) {
-                ctx.fillStyle = x % 16 ? 'rgba(0,0,0,.12)' : 'rgba(255,255,255,.2)';
-                ctx.fillRect(x, 0, 4, ch);
-            }
-            ctx.fillStyle = '#00693e';
-            ctx.fillRect(0, 0, cw, 30);
-        });
-        clad.texture.wrapS = THREE.RepeatWrapping;
-        clad.texture.repeat.set(10, 1);
-        const wall = new THREE.MeshStandardMaterial({ map: clad.texture, roughness: 0.5, metalness: 0.4 });
-        const cx = (h.x0 + h.x1) / 2, cz = (h.z0 + h.z1) / 2;
-        b.box(h.x1 - h.x0, 13, h.z1 - h.z0, wall, { x: cx, y: 6.5, z: cz });
-        b.box(h.x1 - h.x0 + 0.6, 0.8, h.z1 - h.z0 + 0.6, standard(0x7d8489, 0.5, 0.5), { x: cx, y: 13.3, z: cz });
-        // Dock doors with rubber seals along the yard face, and a lamp over each.
-        for (let x = h.x0 + 8; x < h.x1 - 6; x += 9) {
-            b.box(3.2, 4.0, 0.25, standard(0x6d747b, 0.4, 0.6), { x, y: 2.6, z: h.z1 + 0.05 });
-            b.box(3.8, 0.4, 0.5, MAT.rubber, { x, y: 4.8, z: h.z1 + 0.2 });
-            b.box(0.3, 0.3, 0.3, MAT.amber, { x: x - 2.2, y: 5.2, z: h.z1 + 0.15 });
-        }
-        // Fence and gate posts.
-        const c = w.block.curb;
-        const fence = standard(0x9aa0a6, 0.5, 0.7);
-        const run = (x0, z0, x1, z1) => {
-            const len = Math.hypot(x1 - x0, z1 - z0);
-            b.box(Math.abs(x1 - x0) || 0.06, 2.2, Math.abs(z1 - z0) || 0.06, new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.6, metalness: 0.6, transparent: true, opacity: 0.55 }), { x: (x0 + x1) / 2, y: 1.1, z: (z0 + z1) / 2 });
-            for (let s = 0; s <= len; s += 3) {
-                const f = s / len;
-                b.cylinder(0.05, 0.05, 2.3, fence, { x: x0 + (x1 - x0) * f, y: 1.15, z: z0 + (z1 - z0) * f }, 6);
-            }
-        };
-        run(c.x0 + 0.2, c.z0 + 0.2, c.x0 + 0.2, c.z1 - 0.8);
-        run(c.x1 - 0.2, c.z0 + 0.2, c.x1 - 0.2, c.z1 - 0.8);
-        run(c.x0 + 0.2, c.z0 + 0.2, c.x1 - 0.2, c.z0 + 0.2);
-        run(c.x0 + 0.2, c.z1 - 0.8, w.gateX - GATE_HALF, c.z1 - 0.8);
-        run(w.gateX + GATE_HALF, c.z1 - 0.8, c.x1 - 0.2, c.z1 - 0.8);
-        for (const gx of [w.gateX - GATE_HALF, w.gateX + GATE_HALF])
-            b.box(0.5, 3, 0.5, paint(0x00693e, false), { x: gx, y: 1.5, z: c.z1 - 0.8 });
-        // Yard markings: parking bays for trailers.
-        for (let x = h.x0 + 8; x < h.x1 - 6; x += 9)
-            b.box(0.15, 0.02, 16, standard(0xf0c419, 0.6), { x: x - 2, y: 0.03, z: h.z1 + 8 });
-        this.group.add(b.build(true, true));
-        const sign = new PaintedTexture(1024, 192, (ctx, sw, sh) => {
-            paintSignPanel(ctx, sw, sh, 10);
-            ctx.fillStyle = '#fff';
-            ctx.font = FONT(900, 92);
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('LONG HAUL DISTRIBUTION', sw / 2, sh / 2 + 6);
-        });
-        const face = new THREE.Mesh(new THREE.PlaneGeometry(36, 6.75), signMaterial(sign.texture));
-        face.position.set(cx, 9.2, h.z1 + 0.06);
-        this.group.add(face);
     }
     /** Signals change with time; windows and shopfronts light up after dark. */
     update(time, darkness) {

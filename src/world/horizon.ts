@@ -1,10 +1,9 @@
 import * as THREE from 'three';
-import { PaintedTexture, normalMapFromHeight, tileNoise } from '../core/gfx';
 import { fbm, ridged, smoothstep } from '../core/noise';
 
 /** A ring of distant mountains with forested foothills, rocky slopes and snowy peaks. */
 function buildMountains(): THREE.Mesh {
-  const segs = 320, rings = [3200, 3600, 4100, 4700, 5400, 6200, 7000];
+  const segs = 320, rings = [5200, 5800, 6500, 7300, 8200, 9200, 10200];
   const pos: number[] = [], col: number[] = [], idx: number[] = [];
   const c = new THREE.Color();
   const forest = new THREE.Color(0x3c5a35), rockC = new THREE.Color(0x77756f), snow = new THREE.Color(0xf4f6f8);
@@ -34,30 +33,11 @@ function buildMountains(): THREE.Mesh {
   mesh.frustumCulled = false;
   return mesh;
 }
-/** Countryside around the city: grass fields to the horizon and a ring of distant mountains. */
+/** A ring of distant mountains on the horizon (the near landscape is the terrain). */
 export class Horizon {
   private readonly mountains = buildMountains();
 
-  constructor(scene: THREE.Scene) {
-    const tex = new PaintedTexture(256, 256, (ctx, w, h) => {
-      const img = ctx.createImageData(w, h);
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const n = tileNoise(x, y, w, 10) * 0.6 + tileNoise(x, y, w, 40) * 0.4;
-        const i = (y * w + x) * 4;
-        img.data[i] = 80 + n * 40; img.data[i + 1] = 110 + n * 45; img.data[i + 2] = 50 + n * 20; img.data[i + 3] = 255;
-      }
-      ctx.putImageData(img, 0, 0);
-    }).texture;
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(1200, 1200);
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(12000, 12000).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: tex, normalMap: normalMapFromHeight(128, 2, (u, v) => tileNoise(u, v, 128, 24)), roughness: 1 }),
-    );
-    ground.position.y = -0.03;
-    ground.receiveShadow = true;
-    scene.add(ground, this.mountains);
-  }
+  constructor(scene: THREE.Scene) { scene.add(this.mountains); }
 
   follow(camera: THREE.Camera): void {
     this.mountains.position.set(camera.position.x, 0, camera.position.z);

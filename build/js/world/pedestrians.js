@@ -27,7 +27,7 @@ export class Pedestrians {
             mesh.frustumCulled = false;
             scene.add(mesh);
         }
-        const blocks = city.blocks.filter((b) => b.kind !== 'warehouse');
+        const blocks = city.blocks.filter((b) => b.kind !== 'depot');
         const c = new THREE.Color();
         for (let i = 0; i < count; i++) {
             const b = blocks[Math.floor(Math.random() * blocks.length)].curb;

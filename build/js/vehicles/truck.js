@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { CURB_HEIGHT, FINAL_DRIVE, GEAR_RATIOS, GRIP_LIMIT, IDLE_RPM, REDLINE_RPM, SPEED_LIMITER, TRACTOR_MASS, TRAILER_BOX_LENGTH, TRAILER_LENGTH, TRAILER_MASS, WHEELBASE, WHEEL_RADIUS, } from '../core/config.js';
-import { PaintedTexture, emissive, halo, wheelParts } from '../core/gfx.js';
+import { FINAL_DRIVE, GEAR_RATIOS, GRIP_LIMIT, IDLE_RPM, REDLINE_RPM, SPEED_LIMITER, TRACTOR_MASS, TRAILER_LENGTH, TRAILER_MASS, WHEELBASE, WHEEL_RADIUS, } from '../core/config.js';
+import { FONT, PaintedTexture, PartBuilder, emissive, halo, standard, wheelParts } from '../core/gfx.js';
+import { buildTrailerBody } from './trailers.js';
 import { clamp, wrapAngle } from '../core/math.js';
-import { TRACTOR_WHEELS, TRAILER_REAR_Z, TRAILER_WHEELS, drawLogistmateWordmark, paintLogistmateSide, tractorBody, trailerBodyMaterials, trailerChassis, } from './models.js';
+import { TRACTOR_WHEELS, TRAILER_REAR_Z, TRAILER_WHEELS, drawLogistmateWordmark, tractorBody, trailerChassis, } from './models.js';
 const GRAVITY = 9.81;
 const SHIFT_TIME = 0.32;
 const HITCH = 2.2;
@@ -63,14 +64,30 @@ export class Truck {
         this.sliding = false;
         /** True on the step the air brakes released after a firm application (for the hiss). */
         this.airRelease = false;
-        this.kerb = 0;
+        /** Ground height and slope under the cab and trailer, and visual suspension sway. */
+        this.y = 0;
+        this.trailerY = 0;
+        this.pitch = 0;
+        this.trailerPitch = 0;
+        this.swayPitch = 0;
+        this.swayRoll = 0;
+        this.swayPitchV = 0;
+        this.swayRollV = 0;
+        /** Garage upgrades: engine power and brake force multipliers. */
+        this.torqueScale = 1;
+        this.brakeScale = 1;
+        this.trailerKind = 'box';
+        this.body = null;
+        this.interior = new THREE.Group();
+        this.gauges = new PaintedTexture(512, 256);
+        this.wheel = new THREE.Group();
+        this.gaugeTimer = 0;
         this.wheelSpin = 0;
-        this.prev = { x: 0, z: 0, heading: 0, trailerHeading: 0, wheelSpin: 0, steer: 0, kerb: 0 };
+        this.prev = { x: 0, z: 0, heading: 0, trailerHeading: 0, wheelSpin: 0, steer: 0, y: 0, trailerY: 0 };
         this.cab = new THREE.Group();
         this.trailer = new THREE.Group();
         this.wheels = [];
         this.steered = [];
-        this.sideTex = new PaintedTexture(924, 256);
         this.doorTex = new PaintedTexture(512, 128);
         this.brakeLights = [];
         this.indicatorMats = { left: emissive(0xff9a1a, 0), right: emissive(0xff9a1a, 0) };
@@ -96,10 +113,6 @@ export class Truck {
             this.trailer.add(w);
             this.wheels.push(w);
         }
-        const box = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.95, TRAILER_BOX_LENGTH), trailerBodyMaterials(this.sideTex.texture));
-        box.position.set(0, 2.92, TRAILER_BOX_LENGTH / 2 - 0.2);
-        box.castShadow = true;
-        this.trailer.add(box);
         this.trailer.traverse((o) => {
             if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshStandardMaterial && o.material.emissive.r > 0.9 && o.material.emissive.g < 0.2) {
                 o.material = o.material.clone();
@@ -107,8 +120,9 @@ export class Truck {
             }
         });
         this.addLamps();
+        this.buildInterior();
         this.cab.rotation.order = this.trailer.rotation.order = 'YXZ';
-        this.paintTrailer(null);
+        this.setTrailer('box', null);
         scene.add(this.cab, this.trailer);
     }
     addLamps() {
@@ -208,7 +222,7 @@ export class Truck {
     get blinkOn() { return this.indicator !== null && this.blink % 0.76 < 0.4; }
     // ---------------------------------------------------------------- geometry
     snapshot() {
-        Object.assign(this.prev, { x: this.x, z: this.z, heading: this.heading, trailerHeading: this.trailerHeading, wheelSpin: this.wheelSpin, steer: this.steer, kerb: this.kerb });
+        Object.assign(this.prev, { x: this.x, z: this.z, heading: this.heading, trailerHeading: this.trailerHeading, wheelSpin: this.wheelSpin, steer: this.steer, y: this.y, trailerY: this.trailerY });
     }
     blended(alpha) {
         const p = this.prev, a = alpha;
@@ -219,13 +233,14 @@ export class Truck {
             trailerHeading: p.trailerHeading + wrapAngle(this.trailerHeading - p.trailerHeading) * a,
             wheelSpin: p.wheelSpin + (this.wheelSpin - p.wheelSpin) * a,
             steer: p.steer + (this.steer - p.steer) * a,
-            kerb: p.kerb + (this.kerb - p.kerb) * a,
+            y: p.y + (this.y - p.y) * a,
+            trailerY: p.trailerY + (this.trailerY - p.trailerY) * a,
         };
     }
     /** World pose interpolated `alpha` of the way into the current simulation step. */
     pose(alpha = 1) {
         const b = this.blended(alpha);
-        return { x: b.x, y: b.kerb * CURB_HEIGHT, z: b.z, heading: b.heading, trailerHeading: b.trailerHeading };
+        return { x: b.x, y: b.y, z: b.z, heading: b.heading, trailerHeading: b.trailerHeading };
     }
     /**
      * Circles of radius 1.3 m along the rig's centreline, from the front bumper back to the trailer
@@ -304,7 +319,7 @@ export class Truck {
         let drive = 0;
         if (!shifting && this.throttle > 0.01 && !this.parkingBrake) {
             const limiter = this.reverse ? clamp((5 + v) / 1, 0, 1) : clamp((SPEED_LIMITER + 0.3 - v) / 0.6, 0, 1);
-            const torque = engineTorque(engineRpm) * this.throttle * limiter;
+            const torque = engineTorque(engineRpm) * this.throttle * limiter * this.torqueScale;
             drive = (torque * ratio * FINAL_DRIVE * 0.92) / WHEEL_RADIUS;
             drive = Math.min(drive, ctx.grip * 0.7 * GRAVITY * mass * 0.45);
             if (this.reverse)
@@ -312,13 +327,15 @@ export class Truck {
         }
         // Everything that resists motion.
         let resist = 0.0065 * GRAVITY * mass + 0.5 * 1.2 * 0.62 * 9.5 * v * v;
-        resist += this.brakeLevel * mass * 7.2 * ctx.grip * (this.air < 5.5 ? 0.6 : 1);
+        resist += this.brakeLevel * mass * 7.2 * Math.min(1, ctx.grip * this.brakeScale) * (this.air < 5.5 ? 0.6 : 1);
         if (this.parkingBrake || this.springBrakes)
             resist += mass * 4.5;
         if (this.engineBrake && !this.reverse && !shifting && this.throttle < 0.05 && Math.abs(v) > 1.5) {
             resist += ((2600 * ratio * FINAL_DRIVE * clamp(engineRpm / 1900, 0.3, 1)) / WHEEL_RADIUS) * 0.55;
         }
-        let next = v + (drive / mass) * dt;
+        // Gravity along the slope under the cab.
+        const grade = Math.tan(this.pitch);
+        let next = v + (drive / mass - GRAVITY * grade * 0.9) * dt;
         const r = (resist / mass) * dt;
         if (Math.abs(next) <= r)
             next = 0;
@@ -349,8 +366,22 @@ export class Truck {
         this.heading = wrapAngle(this.heading + yawRate * dt);
         this.x += -Math.sin(this.heading) * this.speed * dt;
         this.z += -Math.cos(this.heading) * this.speed * dt;
-        const onKerb = ctx.raised(this.x, this.z) ? 1 : 0;
-        this.kerb += (onKerb - this.kerb) * (1 - Math.exp(-dt * 10));
+        // Follow the ground: height under the cab and the slope between front and rear axles.
+        const fwdX = -Math.sin(this.heading), fwdZ = -Math.cos(this.heading);
+        const hf = ctx.height(this.x + fwdX * 2.2, this.z + fwdZ * 2.2), hb = ctx.height(this.x - fwdX * 1.6, this.z - fwdZ * 1.6);
+        this.y += ((hf + hb) / 2 - this.y) * (1 - Math.exp(-dt * 18));
+        this.pitch = Math.atan2(hf - hb, 3.8);
+        const hx = this.x - fwdX * HITCH, hz = this.z - fwdZ * HITCH;
+        const tx = Math.sin(this.trailerHeading), tz = Math.cos(this.trailerHeading);
+        const ht = ctx.height(hx + tx * (TRAILER_BOX - 1.8), hz + tz * (TRAILER_BOX - 1.8));
+        this.trailerY = this.y;
+        this.trailerPitch = Math.atan2(this.y - ht, TRAILER_BOX - 1.8);
+        // Suspension sway: the cab pitches under braking and acceleration and rolls in corners.
+        const longAcc = (this.speed - v) / dt, latAcc = this.yawRate * this.speed;
+        this.swayPitchV += (-this.swayPitch * 60 - this.swayPitchV * 9 - longAcc * 0.004) * dt;
+        this.swayRollV += (-this.swayRoll * 50 - this.swayRollV * 8 + latAcc * 0.006) * dt;
+        this.swayPitch += this.swayPitchV * dt;
+        this.swayRoll += this.swayRollV * dt;
         // Trailer kinematics: stable going forward, unstable in reverse (it jack-knifes if neglected).
         const articulation = wrapAngle(this.heading - this.trailerHeading);
         this.trailerHeading = wrapAngle(this.trailerHeading + (this.speed / TRAILER_LENGTH) * Math.sin(articulation) * dt);
@@ -398,17 +429,21 @@ export class Truck {
     // ---------------------------------------------------------------- presentation
     sync(alpha, night) {
         const b = this.blended(alpha);
-        const y = b.kerb * CURB_HEIGHT;
-        const roll = clamp(this.yawRate * Math.abs(this.speed) * 0.006, -0.05, 0.05);
-        const pitch = clamp(-this.brakeLevel * Math.sign(this.speed) * 0.012 + this.throttle * 0.006, -0.02, 0.02);
-        this.cab.position.set(b.x, y, b.z);
-        this.cab.rotation.set(pitch, b.heading, roll);
-        this.trailer.position.set(b.x + Math.sin(b.heading) * HITCH, y, b.z + Math.cos(b.heading) * HITCH);
-        this.trailer.rotation.set(0, b.trailerHeading, roll * 0.8);
+        this.cab.position.set(b.x, b.y, b.z);
+        this.cab.rotation.set(this.pitch + this.swayPitch, b.heading, this.swayRoll);
+        const hx = b.x + Math.sin(b.heading) * HITCH, hz = b.z + Math.cos(b.heading) * HITCH;
+        this.trailer.position.set(hx, b.trailerY + Math.sin(this.pitch) * HITCH * 0, hz);
+        this.trailer.rotation.set(this.trailerPitch, b.trailerHeading, this.swayRoll * 0.7);
         for (const w of this.wheels)
             w.rotation.x = -b.wheelSpin;
         for (const w of this.steered)
             w.rotation.y = -b.steer * 0.6;
+        this.wheel.rotation.z = -b.steer * 2.6;
+        this.gaugeTimer -= 1 / 60;
+        if (this.interior.visible && this.gaugeTimer <= 0) {
+            this.gaugeTimer = 0.1;
+            this.drawGauges();
+        }
         const braking = (this.brakeLevel > 0.15 && Math.abs(this.speed) > 0.2) || this.parkingBrake;
         for (const m of this.brakeLights)
             m.emissiveIntensity = braking ? 7 : this.lights ? 2.2 : 0.4;
@@ -433,12 +468,92 @@ export class Truck {
             beam.target.position.y = this.lights === 2 ? 0.8 : 0;
         }
     }
-    paintTrailer(cargo) {
-        paintLogistmateSide(this.sideTex, cargo);
+    /** Hitches a trailer body for the job's cargo (or the empty box trailer). */
+    setTrailer(kind, cargo) {
+        if (this.body) {
+            this.trailer.remove(this.body);
+            this.body.traverse((o) => { if (o instanceof THREE.Mesh)
+                o.geometry.dispose(); });
+        }
+        this.trailerKind = kind;
+        this.body = buildTrailerBody(kind, cargo ?? 'City deliveries');
+        this.trailer.add(this.body);
         this.doorTex.paint((ctx, w, h) => {
             ctx.fillStyle = '#f6f6f3';
             ctx.fillRect(0, 0, w, h);
             drawLogistmateWordmark(ctx, 16, h * 0.7, 60);
+        });
+    }
+    /** Shows the dashboard and steering wheel (cab camera only). */
+    setInterior(visible) { this.interior.visible = visible; }
+    buildInterior() {
+        const g = this.interior;
+        const dash = new PartBuilder()
+            .box(2.3, 0.5, 0.7, standard(0x2a2c30, 0.8), { y: 2.35, z: -2.6 }, 0.08)
+            .box(2.3, 0.08, 0.5, standard(0x1d1f22, 0.7), { y: 2.62, z: -2.72 }, 0.03)
+            .box(0.08, 1.3, 0.12, standard(0x2a2c30, 0.8), { x: -1.18, y: 3.05, z: -2.9 })
+            .box(0.08, 1.3, 0.12, standard(0x2a2c30, 0.8), { x: 1.18, y: 3.05, z: -2.9 })
+            .box(2.36, 0.1, 0.5, standard(0x3a3d42, 0.8), { y: 3.68, z: -2.72 })
+            .build(false, false);
+        g.add(dash);
+        const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.31), new THREE.MeshBasicMaterial({ map: this.gauges.texture }));
+        panel.position.set(-0.6, 2.66, -2.42);
+        panel.rotation.x = -0.45;
+        g.add(panel);
+        // Steering wheel on its column, tilted towards the driver.
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.025, 10, 32), standard(0x18191b, 0.6));
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 16).rotateX(Math.PI / 2), standard(0x18191b, 0.6));
+        this.wheel.add(rim, hub);
+        for (const a of [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3]) {
+            const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 0.02), standard(0x18191b, 0.6));
+            spoke.position.set(Math.cos(a) * 0.11, Math.sin(a) * 0.11, 0);
+            spoke.rotation.z = a;
+            this.wheel.add(spoke);
+        }
+        const mount = new THREE.Group();
+        mount.position.set(-0.6, 2.62, -2.2);
+        mount.rotation.x = -0.55;
+        mount.add(this.wheel);
+        g.add(mount);
+        g.visible = false;
+        this.cab.add(g);
+    }
+    /** Speedometer and tachometer on the dashboard. */
+    drawGauges() {
+        const kmh = this.kmh, rpm = this.rpm;
+        this.gauges.paint((ctx, w, h) => {
+            ctx.fillStyle = '#0c0e10';
+            ctx.fillRect(0, 0, w, h);
+            const dial = (cx, value, max, label, ticks) => {
+                const r = 100, cy = 130;
+                ctx.strokeStyle = '#3a3f45';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.arc(cx, cy, r, 0.75 * Math.PI, 2.25 * Math.PI);
+                ctx.stroke();
+                ctx.strokeStyle = '#e8e8e8';
+                ctx.lineWidth = 3;
+                for (let i = 0; i <= ticks; i++) {
+                    const a = 0.75 * Math.PI + (i / ticks) * 1.5 * Math.PI;
+                    ctx.beginPath();
+                    ctx.moveTo(cx + Math.cos(a) * (r - 14), cy + Math.sin(a) * (r - 14));
+                    ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+                    ctx.stroke();
+                }
+                const a = 0.75 * Math.PI + Math.min(1, value / max) * 1.5 * Math.PI;
+                ctx.strokeStyle = '#f26b1d';
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                ctx.moveTo(cx, cy);
+                ctx.lineTo(cx + Math.cos(a) * (r - 18), cy + Math.sin(a) * (r - 18));
+                ctx.stroke();
+                ctx.fillStyle = '#e8e8e8';
+                ctx.font = FONT(800, 30);
+                ctx.textAlign = 'center';
+                ctx.fillText(label, cx, cy + 62);
+            };
+            dial(128, kmh, 125, `${Math.round(kmh)} km/h`, 12);
+            dial(384, rpm, 2500, `${Math.round(rpm / 10) * 10} rpm`, 10);
         });
     }
 }

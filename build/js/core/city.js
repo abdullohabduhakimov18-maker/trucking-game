@@ -1,4 +1,5 @@
 import { BLOCKS, BUILD_LINE, LANE_W, PITCH, ROAD_HALF, SIDEWALK, STOP_LINE, } from './config.js';
+import { makeDepot } from './depot.js';
 import { seededRandom } from './noise.js';
 /**
  * The city: a square grid of two-way streets (two lanes each way, driving on the right),
@@ -55,43 +56,38 @@ export class City {
     constructor(seed = 77) {
         this.blocks = [];
         this.buildings = [];
-        /** Solid obstacles: buildings, warehouse, fences. */
+        /** Solid obstacles: buildings, warehouses, fences. */
         this.solids = [];
+        /** Depots in the city; the first is the logistmate hub where every shift starts. */
+        this.depots = [];
         this.solidsByBlock = new Map();
         const r = seededRandom(seed);
-        const parks = new Set([`${2},${5}`, `${5},${2}`]);
-        const wb = { bi: 1, bj: 1 };
+        const parks = new Set(['2,5', '5,2']);
+        const depotBlocks = [
+            [1, 1, 'logistmate.uz Hub', 'south'], [6, 1, 'Market Hall Depot', 'west'], [2, 6, 'Southside Distribution', 'north'], [5, 5, 'Central Cold Store', 'east'],
+        ];
         for (let bi = 0; bi < BLOCKS; bi++) {
             for (let bj = 0; bj < BLOCKS; bj++) {
                 const curb = { x0: lineAt(bi) + ROAD_HALF, z0: lineAt(bj) + ROAD_HALF, x1: lineAt(bi + 1) - ROAD_HALF, z1: lineAt(bj + 1) - ROAD_HALF };
-                const kind = bi === wb.bi && bj === wb.bj ? 'warehouse' : parks.has(`${bi},${bj}`) ? 'park' : 'buildings';
+                const dep = depotBlocks.find(([i, j]) => i === bi && j === bj);
+                const kind = dep ? 'depot' : parks.has(`${bi},${bj}`) ? 'park' : 'buildings';
                 const block = { bi, bj, kind, curb };
                 this.blocks.push(block);
                 if (kind === 'buildings')
                     this.fillBlock(block, r);
+                if (dep) {
+                    const d = makeDepot(`city-${bi}-${bj}`, dep[2], 'City', curb, dep[3], 0, GATE_HALF);
+                    this.depots.push(d);
+                    this.addSolid(block, d.house);
+                    for (const f of d.fences)
+                        this.addSolid(block, f);
+                }
             }
         }
-        // The distribution warehouse: a large shed at the back of the block, a yard in front,
-        // fenced, with a gate onto the street to the south.
-        const block = this.blockAt(lineAt(wb.bi) + PITCH / 2, lineAt(wb.bj) + PITCH / 2);
-        const c = block.curb;
-        const house = { x0: c.x0 + 12, z0: c.z0 + 6, x1: c.x1 - 12, z1: c.z0 + 46 };
-        const yard = { x0: c.x0 + 2, z0: house.z1, x1: c.x1 - 2, z1: c.z1 };
-        const gateX = (c.x0 + c.x1) / 2;
-        const gateHalf = GATE_HALF;
-        this.addSolid(block, house);
-        const fence = 0.4;
-        this.addSolid(block, { x0: c.x0, z0: c.z0, x1: c.x0 + fence, z1: c.z1 - 0.5 });
-        this.addSolid(block, { x0: c.x1 - fence, z0: c.z0, x1: c.x1, z1: c.z1 - 0.5 });
-        this.addSolid(block, { x0: c.x0, z0: c.z0, x1: c.x1, z1: c.z0 + fence });
-        this.addSolid(block, { x0: c.x0, z0: c.z1 - 1, x1: gateX - gateHalf, z1: c.z1 - 1 + fence });
-        this.addSolid(block, { x0: gateX + gateHalf, z0: c.z1 - 1, x1: c.x1, z1: c.z1 - 1 + fence });
-        this.warehouse = {
-            block, house, yard, gateX, gateZ: c.z1,
-            // Parked in the yard, nose towards the gate, trailer at the dock.
-            start: { x: gateX, z: house.z1 + 20, heading: Math.PI },
-        };
+        // Keep the hub first.
+        this.depots.sort((a, b) => (a.name.startsWith('logistmate') ? -1 : b.name.startsWith('logistmate') ? 1 : 0));
     }
+    get hub() { return this.depots[0]; }
     addSolid(block, rect) {
         this.solids.push(rect);
         const k = block.bi * 100 + block.bj;
@@ -150,14 +146,14 @@ export class City {
     /** True on a raised pavement or lot (not road, not the flush warehouse yard). */
     isRaised(x, z) {
         const b = this.blockAt(x, z);
-        if (!b || b.kind === 'warehouse')
+        if (!b || b.kind === 'depot')
             return false;
         const c = b.curb;
         return x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1;
     }
-    inYard(x, z) {
-        const y = this.warehouse.yard;
-        return x > y.x0 && x < y.x1 && z > y.z0 && z < y.z1;
+    /** The depot whose lot contains (x, z), if any. */
+    depotAt(x, z) {
+        return this.depots.find((d) => x > d.lot.x0 && x < d.lot.x1 && z > d.lot.z0 && z < d.lot.z1) ?? null;
     }
     /** Works out where a point is on the street network, given the direction of travel. */
     locate(x, z, heading) {
@@ -167,7 +163,7 @@ export class City {
         const np = nodePos(near);
         if (Math.abs(x - np.x) < STOP_LINE && Math.abs(z - np.z) < STOP_LINE)
             return { kind: 'box', node: near, dir: 0, distance: 0 };
-        if (this.inYard(x, z))
+        if (this.depotAt(x, z))
             return { kind: 'yard', node: near, dir: 1, distance: 0 };
         const onEW = Math.abs(z - np.z) < BUILD_LINE && Math.abs(x) < CITY_HALF;
         const onNS = Math.abs(x - np.x) < BUILD_LINE && Math.abs(z) < CITY_HALF;

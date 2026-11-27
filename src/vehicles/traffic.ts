@@ -192,8 +192,18 @@ export class Traffic {
    * `keepClear` are extra points traffic must stop short of: used to hold the street while the
    * rig pulls out of the warehouse gate.
    */
+  /** True while the player is far out of town: city cars are parked out of sight. */
+  private dormant = false;
+
   step(dt: number, body: Point[], truckX: number, truckZ: number, keepClear: Point[] = []): void {
     this.time += dt;
+    const away = Math.max(Math.abs(truckX), Math.abs(truckZ)) > 900;
+    if (away !== this.dormant) {
+      this.dormant = away;
+      for (const c of this.cars) c.mesh.visible = !away;
+      if (!away) { this.body = body; for (const c of this.cars) this.spawn(c, truckX, truckZ, 200, NEAR); }
+    }
+    if (away) return;
     this.body = body;
     const obstacles = keepClear.length ? [...body, ...keepClear] : body;
     for (const car of this.cars) {
@@ -261,6 +271,7 @@ export class Traffic {
   /** Separates cars that touch the rig. Returns the worst impact speed, m/s. */
   collide(body: Point[], truckSpeed: number): number {
     let worst = 0;
+    if (this.dormant) return 0;
     for (const car of this.cars) {
       const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
       for (const off of [car.length * 0.3, -car.length * 0.3]) {

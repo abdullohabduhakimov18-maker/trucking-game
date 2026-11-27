@@ -60,7 +60,7 @@ export const KEY_HELP = [
     ['V', 'Mirrors on / off'],
     ['C', 'Camera: chase, cab, high'],
     ['H', 'Horn'],
-    ['R', 'Recover the truck onto the street'],
+    ['R', 'Recover the truck onto the road'],
     ['M', 'Sound on / off'],
     ['− / =', 'Volume down / up'],
     ['P', 'Pause'],

@@ -40,7 +40,7 @@ export class Pedestrians {
     this.heads = new THREE.InstancedMesh(head, new THREE.MeshStandardMaterial({ roughness: 0.6 }), count);
     for (const mesh of [this.bodies, this.heads]) { mesh.castShadow = true; mesh.frustumCulled = false; scene.add(mesh); }
 
-    const blocks = city.blocks.filter((b) => b.kind !== 'warehouse');
+    const blocks = city.blocks.filter((b) => b.kind !== 'depot');
     const c = new THREE.Color();
     for (let i = 0; i < count; i++) {
       const b = blocks[Math.floor(Math.random() * blocks.length)].curb;

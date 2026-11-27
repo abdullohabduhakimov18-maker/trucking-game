@@ -76,6 +76,12 @@ export class Traffic {
         this.cars = [];
         this.body = [];
         this.time = 0;
+        /**
+         * `keepClear` are extra points traffic must stop short of: used to hold the street while the
+         * rig pulls out of the warehouse gate.
+         */
+        /** True while the player is far out of town: city cars are parked out of sight. */
+        this.dormant = false;
         for (let i = 0; i < count; i++) {
             const m = i % 9 === 4 ? buildBoxTruck() : buildCar();
             scene.add(m.mesh);
@@ -167,12 +173,21 @@ export class Traffic {
         // Do not block the box: wait if the exit lane is backed up.
         return true;
     }
-    /**
-     * `keepClear` are extra points traffic must stop short of: used to hold the street while the
-     * rig pulls out of the warehouse gate.
-     */
     step(dt, body, truckX, truckZ, keepClear = []) {
         this.time += dt;
+        const away = Math.max(Math.abs(truckX), Math.abs(truckZ)) > 900;
+        if (away !== this.dormant) {
+            this.dormant = away;
+            for (const c of this.cars)
+                c.mesh.visible = !away;
+            if (!away) {
+                this.body = body;
+                for (const c of this.cars)
+                    this.spawn(c, truckX, truckZ, 200, NEAR);
+            }
+        }
+        if (away)
+            return;
         this.body = body;
         const obstacles = keepClear.length ? [...body, ...keepClear] : body;
         for (const car of this.cars) {
@@ -258,6 +273,8 @@ export class Traffic {
     /** Separates cars that touch the rig. Returns the worst impact speed, m/s. */
     collide(body, truckSpeed) {
         let worst = 0;
+        if (this.dormant)
+            return 0;
         for (const car of this.cars) {
             const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
             for (const off of [car.length * 0.3, -car.length * 0.3]) {

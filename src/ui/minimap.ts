@@ -1,13 +1,15 @@
 import { CITY_HALF, LINES, lineAt, type City } from '../core/city';
 import { ROAD_HALF } from '../core/config';
+import { LAKE, type Region } from '../core/region';
 
-const RANGE = 260; // metres from the centre of the map to its edge
 
 /** A heading-up GPS map of the streets around the truck, with the route and destination. */
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D | null;
+  /** Metres from the centre of the map to its edge: zooms out on country roads. */
+  private range = 260;
 
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly city: City) {
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly city: City, private readonly region: Region) {
     this.ctx = canvas.getContext('2d');
   }
 
@@ -18,6 +20,9 @@ export class Minimap {
     if (!css) return;
     const px = Math.round(css * Math.min(devicePixelRatio || 1, 2));
     if (this.canvas.width !== px) { this.canvas.width = px; this.canvas.height = px; }
+    const inCity = Math.max(Math.abs(x), Math.abs(z)) < CITY_HALF + 40;
+    this.range += ((inCity ? 260 : 700) - this.range) * 0.05;
+    const RANGE = this.range;
     const r = px / 2, scale = r / RANGE;
     ctx.clearRect(0, 0, px, px);
     ctx.save();
@@ -29,6 +34,23 @@ export class Minimap {
     ctx.translate(-x, -z);
     ctx.fillStyle = '#5d6b55';
     ctx.fillRect(x - RANGE * 1.5, z - RANGE * 1.5, RANGE * 3, RANGE * 3);
+    // The frozen lake, country roads and depots.
+    ctx.fillStyle = '#cfe3ee';
+    ctx.beginPath(); ctx.arc(LAKE.x, LAKE.z, LAKE.radius, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#e4dfd2';
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.lineWidth = 12;
+    for (const road of this.region.roads) {
+      ctx.beginPath();
+      for (let k = 0; k < road.xs.length; k += 2) (k ? ctx.lineTo(road.xs[k], road.zs[k]) : ctx.moveTo(road.xs[k], road.zs[k]));
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#6b6f62';
+    for (const s of this.region.structures) ctx.fillRect(s.x0, s.z0, s.x1 - s.x0, s.z1 - s.z0);
+    for (const d of this.region.depots) {
+      ctx.fillStyle = '#5a6066'; ctx.fillRect(d.lot.x0, d.lot.z0, d.lot.x1 - d.lot.x0, d.lot.z1 - d.lot.z0);
+      ctx.fillStyle = '#3c4650'; ctx.fillRect(d.house.x0, d.house.z0, d.house.x1 - d.house.x0, d.house.z1 - d.house.z0);
+    }
     // Streets.
     ctx.fillStyle = '#e4dfd2';
     for (let i = 0; i < LINES; i++) {
@@ -38,7 +60,7 @@ export class Minimap {
     }
     // Blocks and buildings.
     for (const b of this.city.blocks) {
-      ctx.fillStyle = b.kind === 'park' ? '#4f7a3e' : b.kind === 'warehouse' ? '#5a6066' : '#3c4650';
+      ctx.fillStyle = b.kind === 'park' ? '#4f7a3e' : b.kind === 'depot' ? '#5a6066' : '#3c4650';
       ctx.fillRect(b.curb.x0, b.curb.z0, b.curb.x1 - b.curb.x0, b.curb.z1 - b.curb.z0);
     }
     ctx.fillStyle = '#56616c';
@@ -46,7 +68,7 @@ export class Minimap {
     // Route.
     if (route.length > 1) {
       ctx.strokeStyle = '#3d8bff';
-      ctx.lineWidth = 6 / scale + 4;
+      ctx.lineWidth = 6 / scale;
       ctx.lineCap = ctx.lineJoin = 'round';
       ctx.beginPath();
       route.forEach((p, k) => (k ? ctx.lineTo(p.x, p.z) : ctx.moveTo(p.x, p.z)));
@@ -54,8 +76,8 @@ export class Minimap {
     }
     if (target) {
       ctx.fillStyle = '#ffcc00';
-      ctx.beginPath(); ctx.arc(target.x, target.z, 9, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#1f2a24'; ctx.lineWidth = 3; ctx.stroke();
+      ctx.beginPath(); ctx.arc(target.x, target.z, 7 / scale, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#1f2a24'; ctx.lineWidth = 2.5 / scale; ctx.stroke();
     }
     ctx.restore();
     // The truck, always pointing up.

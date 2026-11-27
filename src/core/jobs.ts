@@ -1,82 +1,98 @@
-import {
-  City, LINES, inBounds, nodePos, step, type Dir, type LoadingZone, type Node,
-} from './city';
-import { PITCH, TIME_SCALE } from './config';
-import { shuffle } from './math';
+import type { Depot } from './depot';
+import { TIME_SCALE } from './config';
+import { pick, shuffle } from './math';
+import type { TrailerKind } from '../vehicles/trailers';
+
+export interface Cargo { name: string; tonnes: number; trailer: TrailerKind }
+
+/** What each kind of place receives. */
+const CARGO: Record<string, Cargo[]> = {
+  City: [
+    { name: 'Electronics', tonnes: 7, trailer: 'box' }, { name: 'Furniture', tonnes: 9, trailer: 'box' },
+    { name: 'Groceries', tonnes: 12, trailer: 'reefer' }, { name: 'Frozen food', tonnes: 14, trailer: 'reefer' },
+    { name: 'Clothing', tonnes: 8, trailer: 'container' }, { name: 'Building pipes', tonnes: 16, trailer: 'flatbed-pipes' },
+  ],
+  Chirchiq: [
+    { name: 'Steel coils', tonnes: 22, trailer: 'flatbed-steel' }, { name: 'Industrial chemicals', tonnes: 18, trailer: 'tanker' },
+    { name: 'Machine parts', tonnes: 12, trailer: 'container' }, { name: 'Water pipes', tonnes: 15, trailer: 'flatbed-pipes' },
+  ],
+  Bostanliq: [
+    { name: 'Animal feed', tonnes: 18, trailer: 'box' }, { name: 'Fertiliser', tonnes: 20, trailer: 'box' },
+    { name: 'Diesel', tonnes: 19, trailer: 'tanker' }, { name: 'Fruit crates', tonnes: 11, trailer: 'reefer' },
+  ],
+  Chimgan: [
+    { name: 'Hotel food supplies', tonnes: 10, trailer: 'reefer' }, { name: 'Heating oil', tonnes: 17, trailer: 'tanker' },
+    { name: 'Ski equipment', tonnes: 6, trailer: 'box' }, { name: 'Timber for chalets', tonnes: 20, trailer: 'flatbed-timber' },
+  ],
+  'Charvak Lake': [
+    { name: 'Ice boxes and salt', tonnes: 14, trailer: 'box' }, { name: 'Generator fuel', tonnes: 16, trailer: 'tanker' },
+    { name: 'Fishing nets', tonnes: 5, trailer: 'box' }, { name: 'Frozen goods', tonnes: 12, trailer: 'reefer' },
+  ],
+};
+
+/** Career level needed to take work to each place, and how hard the drive is. */
+export const PLACE_INFO: Record<string, { level: number; bonus: number; blurb: string }> = {
+  City: { level: 1, bonus: 0, blurb: 'City streets, lights and traffic' },
+  Chirchiq: { level: 1, bonus: 250, blurb: 'Country road to the industrial town' },
+  Bostanliq: { level: 2, bonus: 350, blurb: 'North to the farming village' },
+  'Charvak Lake': { level: 3, bonus: 700, blurb: 'Across the frozen lake on the ice road' },
+  Chimgan: { level: 4, bonus: 800, blurb: 'Steep mountain pass, snow on the road' },
+};
 
 export interface JobOffer {
-  business: string;
-  cargo: string;
-  tonnes: number;
-  zone: LoadingZone;
-  /** Straight-line distance, km, as a guide. */
-  km: number;
+  cargo: Cargo;
+  depot: Depot;
+  bay: number;
+  /** Estimated route length, metres. */
+  metres: number;
   pay: number;
   /** Game seconds allowed before the delivery counts as late. */
   deadline: number;
+  level: number;
 }
 
 export interface Fine { reason: string; amount: number }
+export interface Job extends JobOffer { elapsed: number; fines: Fine[] }
 
-export interface Job extends JobOffer {
-  /** Game seconds since the job started. */
-  elapsed: number;
-  fines: Fine[];
-}
-
-const BUSINESSES: ReadonlyArray<readonly [string, string, number]> = [
-  ['Corner Market', 'Groceries', 9], ['Riverside Pharmacy', 'Medical supplies', 4], ['City Bakery', 'Flour sacks', 12],
-  ['Metro Electronics', 'Televisions', 7], ['Harbor Furniture', 'Sofas and tables', 10], ['Union Hotel', 'Linen and towels', 6],
-  ['St Mary’s Hospital', 'Medical equipment', 8], ['Oak Street Diner', 'Fresh produce', 6], ['Northside Hardware', 'Building supplies', 18],
-  ['Green Leaf Grocers', 'Fruit and vegetables', 11], ['Grand Cinema', 'Snacks and drinks', 5], ['Atlas Office Supplies', 'Paper pallets', 15],
-  ['Bella Pizzeria', 'Cheese and flour', 5], ['Central Library', 'Books', 9], ['Fitness Hub', 'Gym equipment', 13], ['Blue Door Café', 'Coffee beans', 4],
-];
-
-/** Real-time average speed (m/s) used to set fair city deadlines, allowing for lights and turns. */
-const PACE = 5.5;
+/** Average real-time pace (m/s) used for deadlines. */
+const PACE = 8;
 
 /**
- * Offers three deliveries to businesses around the city: one nearby, one across town and one
- * far away, each with a curbside loading zone at its street address.
+ * Offers a spread of deliveries from where the truck is now, to depots in the city and out in
+ * the region. `distance` estimates the driving distance to a depot.
  */
-export function makeOffers(city: City, fromX: number, fromZ: number): JobOffer[] {
-  const segments: Array<{ a: Node; b: Node; dist: number }> = [];
-  for (let i = 0; i < LINES; i++) for (let j = 0; j < LINES; j++) {
-    for (const d of [0, 1, 2, 3] as Dir[]) {
-      const a = { i, j }, b = step(a, d);
-      if (!inBounds(b)) continue;
-      const pa = nodePos(a), pb = nodePos(b);
-      const mx = (pa.x + pb.x) / 2, mz = (pa.z + pb.z) / 2;
-      // Avoid the warehouse frontage itself.
-      if (Math.hypot(mx - city.warehouse.gateX, mz - city.warehouse.gateZ) < PITCH * 0.7) continue;
-      segments.push({ a, b, dist: Math.hypot(mx - fromX, mz - fromZ) });
-    }
-  }
-  const bands: Array<[number, number, string]> = [[150, 420, 'Nearby'], [420, 750, 'Across town'], [750, 2000, 'Far side']];
-  const businesses = shuffle(BUSINESSES);
-  return bands.map(([lo, hi], k) => {
-    const pool = segments.filter((s) => s.dist >= lo && s.dist < hi);
-    const pick = (pool.length ? pool : segments)[Math.floor(Math.random() * (pool.length || segments.length))];
-    const zone = city.loadingZone(pick.a, pick.b);
-    const [business, cargo, tonnes] = businesses[k];
-    const metres = pick.dist * 1.35 + 60;
+export function makeOffers(depots: Depot[], here: Depot | null, distance: (d: Depot) => number): JobOffer[] {
+  const pool = shuffle(depots.filter((d) => d !== here));
+  const byPlace = new Map<string, Depot[]>();
+  for (const d of pool) byPlace.set(d.place, [...(byPlace.get(d.place) ?? []), d]);
+  const picks: Depot[] = [];
+  // One per place first, then extra city jobs.
+  for (const list of byPlace.values()) picks.push(list[0]);
+  for (const d of pool) if (picks.length < 6 && !picks.includes(d)) picks.push(d);
+  return picks.slice(0, 6).map((depot) => {
+    const cargo = pick(CARGO[depot.place] ?? CARGO.City);
+    const info = PLACE_INFO[depot.place] ?? PLACE_INFO.City;
+    const metres = distance(depot);
     return {
-      business, cargo, tonnes, zone,
-      km: Math.round(metres / 100) / 10,
-      pay: Math.round((420 + metres * 0.9 + tonnes * 22) / 10) * 10,
-      deadline: (metres / PACE) * TIME_SCALE + 15 * 60,
+      cargo, depot, bay: 1 + Math.floor(Math.random() * depot.bays.length),
+      metres,
+      pay: Math.round((380 + metres * 0.32 + cargo.tonnes * 16 + info.bonus) / 10) * 10,
+      deadline: (metres / PACE) * TIME_SCALE + 25 * 60,
+      level: info.level,
     };
-  });
+  }).sort((a, b) => a.level - b.level || a.metres - b.metres);
 }
 
 export const acceptOffer = (offer: JobOffer): Job => ({ ...offer, elapsed: 0, fines: [] });
 
-export interface Settlement { late: boolean; damageCut: number; lateCut: number; repair: number; net: number }
+export interface Result { late: boolean; stars: number; damageCut: number; lateCut: number; repair: number; net: number; xp: number }
 
-export function settle(job: Job, damagePercent: number): Settlement {
+export function settle(job: Job, damage: number): Result {
   const late = job.elapsed > job.deadline;
-  const damageCut = Math.round(job.pay * (damagePercent / 100) * 0.8);
+  const damageCut = Math.round(job.pay * (damage / 100) * 0.8);
   const lateCut = late ? Math.round(job.pay * 0.3) : 0;
-  const repair = Math.round(damagePercent * 9);
-  return { late, damageCut, lateCut, repair, net: job.pay - damageCut - lateCut - repair };
+  const repair = Math.round(damage * 9);
+  const stars = Math.max(1, 5 - (late ? 1 : 0) - (damage > 8 ? 1 : 0) - (damage > 30 ? 1 : 0) - (job.fines.length > 0 ? 1 : 0) - (job.fines.length > 2 ? 1 : 0));
+  const xp = Math.round((job.metres / 1000) * 90 + stars * 60 + job.cargo.tonnes * 3);
+  return { late, stars, damageCut, lateCut, repair, net: job.pay - damageCut - lateCut - repair, xp };
 }
