@@ -1,12 +1,58 @@
+const REFERENCE_RPM = 1000;
+const CYLINDERS = 6;
 /**
- * Synthesised truck sounds on the Web Audio API: diesel engine, engine brake, air horn,
+ * Renders a looping recording of a six-cylinder four-stroke diesel at 1000 rpm: each firing is a
+ * short, slightly irregular pressure pulse. Played back faster or slower, it tracks engine speed
+ * the way a real engine note does, instead of the buzz of a plain oscillator.
+ */
+function engineCycle(ctx) {
+    const rate = ctx.sampleRate;
+    const cycle = (2 * 60) / REFERENCE_RPM; // two crank revolutions per four-stroke cycle
+    const cycles = 12;
+    const buffer = ctx.createBuffer(1, Math.round(rate * cycle * cycles), rate);
+    const data = buffer.getChannelData(0);
+    const interval = cycle / CYLINDERS;
+    let noise = 0;
+    for (let c = 0; c < cycles * CYLINDERS; c++) {
+        const start = Math.round((c * interval + (Math.random() - 0.5) * interval * 0.04) * rate);
+        const amp = 0.75 + Math.random() * 0.3 + (c % CYLINDERS === 2 ? 0.08 : 0);
+        const decay = 0.0045 + Math.random() * 0.0015;
+        const len = Math.round(interval * rate * 1.6);
+        for (let k = 0; k < len; k++) {
+            const i = (start + k) % data.length;
+            const t = k / rate;
+            noise = noise * 0.6 + (Math.random() * 2 - 1) * 0.4; // brown-ish noise for the combustion rasp
+            const env = Math.exp(-t / decay) * (1 - Math.exp(-t / 0.0004));
+            data[i] += amp * env * (0.7 * Math.sin(2 * Math.PI * 95 * t) + 0.55 * noise);
+        }
+    }
+    // Normalise.
+    let peak = 0;
+    for (let i = 0; i < data.length; i++)
+        peak = Math.max(peak, Math.abs(data[i]));
+    for (let i = 0; i < data.length; i++)
+        data[i] /= peak || 1;
+    return buffer;
+}
+function softClip(amount) {
+    const curve = new Float32Array(new ArrayBuffer(1024 * 4));
+    for (let i = 0; i < curve.length; i++) {
+        const x = (i / (curve.length - 1)) * 2 - 1;
+        curve[i] = Math.tanh(x * amount) / Math.tanh(amount);
+    }
+    return curve;
+}
+/**
+ * Truck sounds on the Web Audio API: diesel engine, turbo, engine-brake bark, air horn,
  * indicator relay, air-brake release, tyre scrub and rain.
  */
 export class EngineAudio {
     constructor() {
         this.muted = false;
+        /** Overall volume, 0..1. */
+        this.volume = EngineAudio.savedVolume();
         this.ctx = null;
-        this.nodes = null;
+        this.n = null;
     }
     /** Browsers only allow audio after a user gesture, so call this from an input handler. */
     unlock() {
@@ -17,56 +63,86 @@ export class EngineAudio {
         }
         try {
             const ctx = new AudioContext();
+            const master = ctx.createGain();
+            master.gain.value = this.volume;
+            master.connect(ctx.destination);
             const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-            const data = noise.getChannelData(0);
-            for (let i = 0; i < data.length; i++)
-                data[i] = Math.random() * 2 - 1;
-            const loopNoise = (filterType, freq, q = 0.7) => {
+            const nd = noise.getChannelData(0);
+            for (let i = 0; i < nd.length; i++)
+                nd[i] = Math.random() * 2 - 1;
+            const loopNoise = (type, freq, q = 0.7) => {
                 const src = ctx.createBufferSource();
                 src.buffer = noise;
                 src.loop = true;
                 const f = ctx.createBiquadFilter();
-                f.type = filterType;
+                f.type = type;
                 f.frequency.value = freq;
                 f.Q.value = q;
                 const g = ctx.createGain();
                 g.gain.value = 0;
-                src.connect(f).connect(g).connect(ctx.destination);
+                src.connect(f).connect(g).connect(master);
                 src.start();
                 return g;
             };
-            const engine = ctx.createOscillator();
-            engine.type = 'sawtooth';
-            const rumble = ctx.createOscillator();
-            rumble.type = 'square';
-            const rumbleLevel = ctx.createGain();
-            rumbleLevel.gain.value = 0.35;
-            const filter = ctx.createBiquadFilter();
-            filter.type = 'lowpass';
-            filter.frequency.value = 320;
+            // Engine: the combustion loop, gently saturated and filtered (opens up under load).
+            const cycle = engineCycle(ctx);
+            const engine = ctx.createBufferSource();
+            engine.buffer = cycle;
+            engine.loop = true;
+            const shaper = ctx.createWaveShaper();
+            shaper.curve = softClip(2.2);
+            const engineFilter = ctx.createBiquadFilter();
+            engineFilter.type = 'lowpass';
+            engineFilter.frequency.value = 500;
+            engineFilter.Q.value = 0.8;
             const engineGain = ctx.createGain();
             engineGain.gain.value = 0;
-            engine.connect(filter);
-            rumble.connect(rumbleLevel).connect(filter);
-            filter.connect(engineGain).connect(ctx.destination);
+            engine.connect(shaper).connect(engineFilter).connect(engineGain).connect(master);
             engine.start();
-            rumble.start();
+            // Sub-bass body at the firing frequency.
+            const sub = ctx.createOscillator();
+            sub.type = 'sine';
+            const subGain = ctx.createGain();
+            subGain.gain.value = 0;
+            sub.connect(subGain).connect(master);
+            sub.start();
+            // Turbocharger whistle, only audible under load.
+            const turbo = ctx.createOscillator();
+            turbo.type = 'sine';
+            const turboGain = ctx.createGain();
+            turboGain.gain.value = 0;
+            turbo.connect(turboGain).connect(master);
+            turbo.start();
+            // Engine brake: the same pulses through a resonant band-pass give the familiar bark.
+            const brake = ctx.createBufferSource();
+            brake.buffer = cycle;
+            brake.loop = true;
+            const brakeFilter = ctx.createBiquadFilter();
+            brakeFilter.type = 'bandpass';
+            brakeFilter.frequency.value = 420;
+            brakeFilter.Q.value = 2.5;
+            const brakeGain = ctx.createGain();
+            brakeGain.gain.value = 0;
+            brake.connect(brakeFilter).connect(brakeGain).connect(master);
+            brake.start();
+            // Air horn: two detuned reeds.
             const hornGain = ctx.createGain();
             hornGain.gain.value = 0;
-            hornGain.connect(ctx.destination);
-            for (const freq of [311, 392]) {
+            const hornFilter = ctx.createBiquadFilter();
+            hornFilter.type = 'lowpass';
+            hornFilter.frequency.value = 1800;
+            hornFilter.connect(hornGain).connect(master);
+            for (const freq of [233, 294]) {
                 const osc = ctx.createOscillator();
-                osc.type = 'square';
+                osc.type = 'sawtooth';
                 osc.frequency.value = freq;
-                const lp = ctx.createBiquadFilter();
-                lp.frequency.value = 1500;
-                osc.connect(lp).connect(hornGain);
+                osc.connect(hornFilter);
                 osc.start();
             }
             this.ctx = ctx;
-            this.nodes = {
-                engine, rumble, filter, engineGain, hornGain, noise,
-                brakeGain: loopNoise('lowpass', 260, 4),
+            this.n = {
+                master, engine, engineFilter, engineGain, sub, subGain, turbo, turboGain, brake, brakeGain, hornGain, noise,
+                intakeGain: loopNoise('bandpass', 700, 1.2),
                 rainGain: loopNoise('highpass', 1800),
                 scrubGain: loopNoise('bandpass', 900, 3),
             };
@@ -75,24 +151,49 @@ export class EngineAudio {
             this.ctx = null; // audio is optional
         }
     }
+    static savedVolume() {
+        try {
+            const v = Number(localStorage.getItem('longhaul-volume'));
+            return v > 0 && v <= 1 ? v : 0.35;
+        }
+        catch {
+            return 0.35;
+        }
+    }
+    /** Changes the overall volume by `delta` and returns the new level, 0..1. */
+    adjustVolume(delta) {
+        this.volume = Math.round(Math.max(0, Math.min(1, this.volume + delta)) * 100) / 100;
+        try {
+            localStorage.setItem('longhaul-volume', String(this.volume || 0.01));
+        }
+        catch { /* storage unavailable */ }
+        return this.volume;
+    }
     update(s) {
-        const { ctx, nodes: n } = this;
+        const { ctx, n } = this;
         if (!ctx || !n)
             return;
         const now = ctx.currentTime;
+        n.master.gain.setTargetAtTime(this.volume, now, 0.05);
         const on = s.driving && !this.muted;
-        n.engine.frequency.setTargetAtTime((s.rpm / 60) * 1.6, now, 0.05);
-        n.rumble.frequency.setTargetAtTime((s.rpm / 60) * 0.8, now, 0.05);
-        n.filter.frequency.setTargetAtTime(240 + s.throttle * 420 + s.rpm * 0.12 + s.engineBrake * 300, now, 0.08);
-        n.engineGain.gain.setTargetAtTime(on ? 0.05 + s.throttle * 0.06 + s.engineBrake * 0.03 : 0, now, 0.05);
-        n.hornGain.gain.setTargetAtTime(on && s.horn ? 0.08 : 0, now, 0.02);
-        n.brakeGain.gain.setTargetAtTime(on ? s.engineBrake * 0.18 * (s.rpm / 1800) : 0, now, 0.1);
+        const load = s.throttle;
+        const rate = s.rpm / REFERENCE_RPM;
+        n.engine.playbackRate.setTargetAtTime(rate, now, 0.06);
+        n.brake.playbackRate.setTargetAtTime(rate, now, 0.06);
+        n.engineFilter.frequency.setTargetAtTime(260 + load * 1100 + s.rpm * 0.25, now, 0.08);
+        n.engineGain.gain.setTargetAtTime(on ? 0.16 + load * 0.2 : 0, now, 0.08);
+        n.sub.frequency.setTargetAtTime((s.rpm / 60) * (CYLINDERS / 2), now, 0.06);
+        n.subGain.gain.setTargetAtTime(on ? 0.1 + load * 0.08 : 0, now, 0.1);
+        n.turbo.frequency.setTargetAtTime(1600 + s.rpm * 1.3, now, 0.3);
+        n.turboGain.gain.setTargetAtTime(on ? load * (s.rpm / 2100) ** 2 * 0.012 : 0, now, 0.25);
+        n.intakeGain.gain.setTargetAtTime(on ? load * 0.035 * (s.rpm / 1500) : 0, now, 0.1);
+        n.brakeGain.gain.setTargetAtTime(on ? s.engineBrake * 0.3 * Math.min(1, s.rpm / 1500) : 0, now, 0.12);
+        n.hornGain.gain.setTargetAtTime(on && s.horn ? 0.07 : 0, now, 0.02);
         n.rainGain.gain.setTargetAtTime(!this.muted ? s.rain * 0.06 : 0, now, 0.5);
         n.scrubGain.gain.setTargetAtTime(on && s.sliding ? 0.08 : 0, now, 0.05);
     }
-    /** A short burst of filtered noise. */
     burst(type, freq, gain, seconds) {
-        const { ctx, nodes: n } = this;
+        const { ctx, n } = this;
         if (!ctx || !n || this.muted)
             return;
         const src = ctx.createBufferSource();
@@ -104,7 +205,7 @@ export class EngineAudio {
         const now = ctx.currentTime;
         g.gain.setValueAtTime(gain, now);
         g.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
-        src.connect(f).connect(g).connect(ctx.destination);
+        src.connect(f).connect(g).connect(n.master);
         src.start(now, Math.random());
         src.stop(now + seconds + 0.05);
     }

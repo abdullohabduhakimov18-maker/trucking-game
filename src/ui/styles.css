@@ -118,3 +118,7 @@ body.touch .prompt { bottom: 130px; }
 @media (max-width: 900px) { .mirror { width: 110px; height: 160px; top: 40%; } .minimap { width: 140px; height: 140px; } }
 @media (max-width: 600px) { .gps { top: 88px; } .mirror { display: none; } .status { top: 56px; } }
 body.touch .minimap { bottom: 120px; }
+
+.jobs .addr { font-size: 14px; opacity: .9; margin: -4px 0 6px; }
+h2.success { color: var(--yellow); }
+h2.success::before { content: '✓ '; }

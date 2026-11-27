@@ -34,9 +34,9 @@ export interface DashReadout {
   indicatorLeft: boolean; indicatorRight: boolean; parkingBrake: boolean; engineBrake: boolean; lights: number;
 }
 
-export type GpsArrow = 'left' | 'right' | 'straight' | 'uturn' | 'dock' | 'arrive';
+export type GpsArrow = 'left' | 'right' | 'straight' | 'uturn' | 'arrive';
 
-const ARROWS: Record<GpsArrow, string> = { left: '↰', right: '↱', straight: '↑', uturn: '↶', dock: '⇩', arrive: '◎' };
+const ARROWS: Record<GpsArrow, string> = { left: '↰', right: '↱', straight: '↑', uturn: '↶', arrive: '◎' };
 
 /** Builds and updates every piece of on-screen UI. */
 export class Hud {
@@ -55,7 +55,6 @@ export class Hud {
   private readonly status = el('div', 'status');
   private readonly statusClock = el('b');
   private readonly statusWeather = el('span');
-  private readonly statusDrive = el('span');
   private readonly toastEl = el('div', 'toast');
   private readonly promptEl = el('div', 'prompt');
   private readonly speed = el('b');
@@ -71,8 +70,6 @@ export class Hud {
     lights: el('span', 'ico lights', '◐'), right: el('span', 'ico ind', '▶'),
   };
   private readonly mirrors = [el('div', 'mirror left'), el('div', 'mirror right')];
-  private readonly vignette = el('div', 'vignette');
-  private readonly fadeEl = el('div', 'fade');
   private readonly helpCard: HTMLElement;
   private readonly menu: HTMLElement;
   private readonly offerGrid = el('div', 'jobs');
@@ -89,7 +86,7 @@ export class Hud {
 
     this.jobSign.append(el('div', 'to', this.jobDest, this.jobKm), el('div', 'sub', this.jobCargo, this.jobClock));
     this.gps.append(this.gpsArrow, el('div', 'body', this.gpsText, this.gpsDist));
-    this.status.append(this.statusClock, this.statusWeather, this.statusDrive);
+    this.status.append(this.statusClock, this.statusWeather);
 
     const dash = el('div', 'dash',
       el('div', 'spd', this.speed, el('span', '', 'km/h')),
@@ -112,7 +109,7 @@ export class Hud {
 
     this.menu = el('div', 'overlay', el('div', 'panel',
       el('h1', '', 'Long Haul'),
-      el('p', 'lead', 'Haul freight down Highway 9, turn off at the right junction and reverse your trailer onto the loading dock. Obey the lights and limits, watch fuel, air and driving hours, and rest when you are tired.'),
+      el('p', 'lead', 'You start at the Long Haul warehouse. Pick a delivery, pull out of the yard and follow the GPS through the city: left and right turns, traffic lights and busy streets. Stop in the loading zone at the address to complete the job.'),
       this.offerGrid,
       el('div', 'keys', 'Press ', kbd('1'), '–', kbd('3'), ' to take a job · ', kbd('F1'), ' for all controls')));
 
@@ -122,8 +119,8 @@ export class Hud {
     resume.addEventListener('click', onResume);
     this.pauseLayer = el('div', 'overlay hidden', el('div', 'sign res centred', el('h2', '', 'Paused'), el('p', '', 'The road will wait.'), resume));
 
-    root.append(this.vignette, ...this.mirrors, this.jobSign, this.gps, this.cash, this.status, this.toastEl, this.promptEl,
-      dash, this.minimap, help, touchLayer, this.fadeEl, this.menu, this.result, this.pauseLayer, this.helpCard);
+    root.append(...this.mirrors, this.jobSign, this.gps, this.cash, this.status, this.toastEl, this.promptEl,
+      dash, this.minimap, help, touchLayer, this.menu, this.result, this.pauseLayer, this.helpCard);
   }
 
   showOffers(offers: readonly JobOffer[], onPick: (index: number) => void): void {
@@ -131,11 +128,11 @@ export class Hud {
       const row = (label: string, value: string) => el('div', 'row', el('span', '', label), el('b', '', value));
       const card = el('button', 'sign',
         el('span', 'k', String(i + 1)),
-        el('div', 'tier', o.tier),
-        el('div', 'd', o.destination),
+        el('div', 'tier', ['Nearby', 'Across town', 'Far side'][i] ?? ''),
+        el('div', 'd', o.business),
+        el('div', 'addr', o.zone.address),
         row(o.cargo, `${o.tonnes} t`),
-        row('Route', `Jct ${o.junction + 1}, ${o.side === 0 ? 'right' : 'left'}`),
-        row('Distance', `${o.km} km`),
+        row('Distance', `about ${o.km} km`),
         row('Deliver within', formatClock(o.deadline / 60) + ' h'),
         row('Pays', formatMoney(o.pay)));
       card.addEventListener('click', () => onPick(i));
@@ -150,8 +147,9 @@ export class Hud {
     this.result.classList.add('hidden');
   }
 
-  showResult(title: string, rows: ReadonlyArray<readonly [string, string]>, onNext: () => void): void {
+  showResult(title: string, rows: ReadonlyArray<readonly [string, string]>, onNext: () => void, success = true): void {
     this.resultTitle.textContent = title;
+    this.resultTitle.classList.toggle('success', success);
     this.resultRows.replaceChildren(...rows.map(([k, v], i) =>
       el('div', i === rows.length - 1 ? 'row tot' : 'row', el('span', '', k), el('b', '', v))));
     this.resultButton.onclick = onNext;
@@ -201,21 +199,9 @@ export class Hud {
     this.gpsDist.textContent = distance;
   }
 
-  setStatus(clock: string, weather: string, drive: string, driveWarn: boolean): void {
+  setStatus(clock: string, weather: string): void {
     this.statusClock.textContent = clock;
     this.statusWeather.textContent = weather;
-    this.statusDrive.textContent = drive;
-    this.statusDrive.classList.toggle('warn', driveWarn);
-  }
-
-  /** 0 alert, 1 falling asleep. */
-  setFatigue(level: number, blink: number): void {
-    this.vignette.style.opacity = String(clamp(level * 0.55 + blink, 0, 0.97));
-  }
-
-  fade(text: string | null): void {
-    this.fadeEl.textContent = text ?? '';
-    this.fadeEl.classList.toggle('show', text !== null);
   }
 
   tick(dt: number): void {
@@ -225,7 +211,7 @@ export class Hud {
     }
   }
 
-  update(d: DashReadout, job: Job | null, kmLeft: number): void {
+  update(d: DashReadout, job: Job | null, metresLeft: number): void {
     this.speed.textContent = String(Math.round(d.kmh));
     this.speed.classList.toggle('over', d.kmh > d.limit + 4);
     this.limit.textContent = String(d.limit);
@@ -244,9 +230,9 @@ export class Hud {
     this.cash.textContent = formatMoney(d.money);
     if (job) {
       const remaining = job.deadline - job.elapsed;
-      this.jobDest.textContent = job.destination;
-      this.jobKm.textContent = `${formatKm(Math.max(0, kmLeft))} km`;
-      this.jobCargo.textContent = `${job.cargo} · ${job.tonnes} t · dock ${job.dock}`;
+      this.jobDest.textContent = job.business;
+      this.jobKm.textContent = metresLeft >= 1000 ? `${formatKm(metresLeft)} km` : `${Math.round(metresLeft / 10) * 10} m`;
+      this.jobCargo.textContent = `${job.zone.address} · ${job.cargo}`;
       this.jobClock.textContent = remaining >= 0 ? `${formatClock(remaining / 60)} h left` : `Late ${formatClock(-remaining / 60)} h`;
       this.jobClock.classList.toggle('late', remaining < 0);
     }

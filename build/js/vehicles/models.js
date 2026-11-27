@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { FONT, MAT, PaintedTexture, PartBuilder, paint, sideProfile, standard, wheelParts } from '../core/gfx.js';
+import { TRAILER_BOX_LENGTH } from '../core/config.js';
+import { FONT, MAT, PaintedTexture, PartBuilder, halo, paint, sideProfile, standard, wheelArch, wheelParts } from '../core/gfx.js';
 import { pick } from '../core/math.js';
 /** Real-world-ish paint colours for traffic. */
 export const CAR_PAINT = [0xe8e8e8, 0x1c1e22, 0x8a8f96, 0x5b6067, 0x9b1c1c, 0x1f3f75, 0x2d4f3a, 0xc9c2b2, 0x3a2f2a, 0x5a6f86, 0xf2f2ee];
@@ -47,14 +48,51 @@ export function tractorBody(color) {
     b.box(1.0, 0.3, 7.2, MAT.chassis, { y: 0.92, z: 0.55 });
     b.box(1.5, 0.14, 1.5, MAT.chassis, { y: 1.22, z: 2.2 });
     b.cylinder(0.14, 0.14, 1.1, MAT.steel, { x: 0, y: 0.75, z: 0.2, rz: Math.PI / 2 }, 12);
+    // Front wheel arches.
+    for (const s of [-1, 1])
+        b.add(wheelArch(0.53, 0.46), MAT.arch, { x: s * 1.08, y: 0.53, z: -2.25 });
+    // Doors: shut lines, handles and grab rails.
+    for (const s of [-1, 1]) {
+        for (const z of [-2.96, -0.88])
+            b.box(0.012, 2.05, 0.03, MAT.plastic, { x: s * 1.252, y: 2.4, z });
+        b.box(0.012, 0.03, 2.05, MAT.plastic, { x: s * 1.252, y: 1.4, z: -1.92 });
+        b.box(0.04, 0.05, 0.22, MAT.chrome, { x: s * 1.27, y: 2.35, z: -1.1 }, 0.02);
+        b.cylinder(0.022, 0.022, 1.1, MAT.chrome, { x: s * 1.28, y: 2.25, z: -0.72 }, 8);
+        // Cab side extenders that close the gap to the trailer.
+        b.box(0.06, 1.7, 0.95, body, { x: s * 1.22, y: 3.2, z: -0.25 }, 0.02);
+        // Fuel tank straps.
+        for (const z of [-1.05, -0.05])
+            b.cylinder(0.345, 0.345, 0.05, MAT.chassis, { x: s * 1.0, y: 0.82, z, rx: Math.PI / 2 }, 20);
+        // Battery box and air tank on the frame.
+        if (s > 0)
+            b.box(0.5, 0.45, 0.6, MAT.chassis, { x: 1.0, y: 0.85, z: 0.75 }, 0.03);
+        else
+            b.cylinder(0.16, 0.16, 0.8, MAT.aluminium, { x: -0.95, y: 0.85, z: 0.75, rx: Math.PI / 2 }, 14);
+    }
+    // Windscreen surround, wipers, roof horns and lamp bar.
+    b.box(2.38, 1.3, 0.03, MAT.plastic, { y: 2.98, z: -3.0, rx: 0.05 }, 0.04);
+    for (const x of [-0.55, 0.45])
+        b.box(0.9, 0.03, 0.03, MAT.plastic, { x, y: 2.47, z: -3.07, rz: x < 0 ? 0.12 : -0.12 });
+    for (const s of [-1, 1])
+        b.cylinder(0.05, 0.11, 0.6, MAT.chrome, { x: s * 0.35, y: 4.5, z: -1.3, rx: Math.PI / 2 }, 12);
+    b.box(1.3, 0.14, 0.18, MAT.plastic, { y: 4.48, z: -2.4 }, 0.03);
+    for (const x of [-0.45, -0.15, 0.15, 0.45])
+        b.cylinder(0.07, 0.07, 0.06, MAT.headLight, { x, y: 4.48, z: -2.5, rx: Math.PI / 2 }, 12);
+    // Badge and number plate.
+    b.cylinder(0.12, 0.12, 0.03, MAT.chrome, { y: 2.38, z: -3.08, rx: Math.PI / 2 }, 20);
+    b.add(new THREE.PlaneGeometry(0.52, 0.114), plateMaterial('01A777LM'), { y: 0.84, z: -3.24, ry: Math.PI });
+    // Catwalk plate behind the cab.
+    b.box(1.4, 0.04, 0.6, MAT.aluminium, { y: 1.4, z: 0.95 });
     return b;
 }
 /** Wheel positions of the tractor: [x, z, isSteered]. */
 export const TRACTOR_WHEELS = [
     [-1.08, -2.25, true], [1.08, -2.25, true], [-0.98, 0.85, false], [0.98, 0.85, false], [-0.98, 2.2, false], [0.98, 2.2, false],
 ];
+/** Rear face of the trailer box, metres behind the kingpin. */
+export const TRAILER_REAR_Z = TRAILER_BOX_LENGTH - 0.2;
 export const TRAILER_WHEELS = [
-    [-1.0, 10.55], [1.0, 10.55], [-1.0, 11.85], [1.0, 11.85], [-1.0, 13.15], [1.0, 13.15],
+    [-1.0, TRAILER_REAR_Z - 2.35], [1.0, TRAILER_REAR_Z - 2.35], [-1.0, TRAILER_REAR_Z - 1.05], [1.0, TRAILER_REAR_Z - 1.05],
 ];
 /** The livery printed on a trailer's sides, with panel seams. */
 export function paintTrailerSide(tex, brand, line, accent) {
@@ -83,20 +121,137 @@ export function paintTrailerSide(tex, brand, line, accent) {
         ctx.fillRect(0, h * 0.92, w, h * 0.08); // road grime
     });
 }
+/** Draws the logistmate.uz wordmark: dark "logist", accent "mate", and the ".uz" domain. */
+export function drawLogistmateWordmark(ctx, x, baseline, size) {
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = FONT(900, size);
+    const parts = [['logist', '#13294b'], ['mate', '#f26b1d'], ['.uz', '#13294b']];
+    let cx = x;
+    // A forward chevron mark ahead of the name.
+    ctx.fillStyle = '#f26b1d';
+    const m = size * 0.62;
+    ctx.beginPath();
+    ctx.moveTo(cx, baseline - m * 1.05);
+    ctx.lineTo(cx + m * 0.55, baseline - m * 1.05);
+    ctx.lineTo(cx + m * 1.05, baseline - m * 0.52);
+    ctx.lineTo(cx + m * 0.55, baseline);
+    ctx.lineTo(cx, baseline);
+    ctx.lineTo(cx + m * 0.5, baseline - m * 0.52);
+    ctx.closePath();
+    ctx.fill();
+    cx += m * 1.35;
+    for (const [text, colour] of parts) {
+        ctx.fillStyle = colour;
+        ctx.font = FONT(text === '.uz' ? 700 : 900, text === '.uz' ? size * 0.8 : size);
+        ctx.fillText(text, cx, baseline);
+        cx += ctx.measureText(text).width;
+    }
+}
+/** Trailer sides in logistmate.uz livery. */
+export function paintLogistmateSide(tex, cargo) {
+    tex.paint((ctx, w, h) => {
+        ctx.fillStyle = '#f6f6f3';
+        ctx.fillRect(0, 0, w, h);
+        for (let x = 0; x < w; x += w / 22) {
+            ctx.fillStyle = 'rgba(0,0,0,.06)';
+            ctx.fillRect(x, 0, 2, h);
+            ctx.fillStyle = 'rgba(255,255,255,.5)';
+            ctx.fillRect(x + 2, 0, 1, h);
+        }
+        // Orange and navy sweep along the lower edge.
+        ctx.fillStyle = '#13294b';
+        ctx.beginPath();
+        ctx.moveTo(0, h * 0.8);
+        ctx.lineTo(w, h * 0.66);
+        ctx.lineTo(w, h);
+        ctx.lineTo(0, h);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#f26b1d';
+        ctx.beginPath();
+        ctx.moveTo(0, h * 0.76);
+        ctx.lineTo(w, h * 0.62);
+        ctx.lineTo(w, h * 0.66);
+        ctx.lineTo(0, h * 0.8);
+        ctx.closePath();
+        ctx.fill();
+        drawLogistmateWordmark(ctx, 56, h * 0.52, 100);
+        if (cargo) {
+            ctx.fillStyle = '#fff';
+            ctx.font = FONT(700, 26);
+            ctx.textAlign = 'right';
+            ctx.fillText(cargo.toUpperCase(), w - 40, h * 0.93);
+        }
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, 'rgba(255,255,255,.18)');
+        g.addColorStop(1, 'rgba(0,0,0,.08)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+    });
+}
+/** A Uzbek-style number plate. */
+export function plateMaterial(text) {
+    const tex = new PaintedTexture(256, 56, (ctx, w, h) => {
+        ctx.fillStyle = '#f7f7f2';
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#111';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, w - 4, h - 4);
+        ctx.fillStyle = '#111';
+        ctx.fillRect(48, 4, 2, h - 8);
+        ctx.font = FONT(800, 30);
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+        ctx.fillText(text.slice(0, 2), 26, h / 2 + 1);
+        ctx.fillText(text.slice(2), 150, h / 2 + 1);
+        ctx.fillStyle = '#1eb53a';
+        ctx.fillRect(w - 34, 10, 22, 6);
+        ctx.fillStyle = '#0099b5';
+        ctx.fillRect(w - 34, 16, 22, 6);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(w - 34, 22, 22, 6);
+        ctx.font = FONT(800, 12);
+        ctx.fillStyle = '#0a4fa0';
+        ctx.fillText('UZ', w - 23, 40);
+    });
+    return new THREE.MeshStandardMaterial({ map: tex.texture, roughness: 0.4, metalness: 0.2 });
+}
 /** Trailer geometry minus its box body, origin at the kingpin; extends along +Z. */
 export function trailerChassis() {
     const b = new PartBuilder();
-    b.box(2.5, 0.28, 13.5, MAT.chassis, { y: 1.28, z: 6.7 });
+    const R = TRAILER_REAR_Z;
+    const red = standard(0xd01b1b, 0.35, 0.1), white = standard(0xf3f3f3, 0.35, 0.1);
+    b.box(2.5, 0.28, R - 0.1, MAT.chassis, { y: 1.28, z: (R - 0.1) / 2 });
+    for (const x of [-0.45, 0.45])
+        b.box(0.14, 0.32, R - 0.4, MAT.chassis, { x, y: 1.08, z: R / 2 }); // main rails
     for (const s of [-1, 1]) {
-        b.box(0.04, 0.55, 7.2, standard(0xdedede, 0.6), { x: s * 1.27, y: 1.0, z: 5.6 }); // side skirt
-        b.box(0.08, 1.0, 0.08, MAT.steel, { x: s * 0.9, y: 0.75, z: 2.6 }); // landing legs
-        b.box(0.55, 0.5, 0.03, MAT.rubber, { x: s * 1.0, y: 0.55, z: 13.7 });
-        b.box(0.32, 0.16, 0.05, MAT.tailLight, { x: s * 0.95, y: 1.05, z: 13.66 }, 0.02);
-        b.box(0.14, 0.14, 0.05, MAT.amber, { x: s * 1.18, y: 1.05, z: 13.66 });
-        for (let i = 0; i < 5; i++)
-            b.box(0.05, 0.07, 0.04, MAT.amber, { x: s * 1.31, y: 1.45, z: 2 + i * 2.6 });
+        b.box(0.04, 0.55, 4.6, standard(0xdedede, 0.6), { x: s * 1.27, y: 1.0, z: 4.6 }); // side skirt
+        b.box(0.09, 1.0, 0.09, MAT.steel, { x: s * 0.9, y: 0.72, z: 2.2 }); // landing legs
+        b.box(0.28, 0.06, 0.28, MAT.steel, { x: s * 0.9, y: 0.22, z: 2.2 });
+        b.box(0.55, 0.5, 0.03, MAT.rubber, { x: s * 1.0, y: 0.55, z: R + 0.05 }); // mud flaps
+        b.box(0.32, 0.16, 0.05, MAT.tailLight, { x: s * 0.95, y: 1.05, z: R + 0.06 }, 0.02);
+        b.box(0.14, 0.14, 0.05, MAT.amber, { x: s * 1.18, y: 1.05, z: R + 0.06 });
+        for (let z = 0.8; z < R - 0.5; z += 1.9)
+            b.box(0.05, 0.07, 0.05, MAT.amber, { x: s * 1.31, y: 1.47, z }); // side markers
+        // Red and white reflective contour tape along the lower edge and up the rear corners.
+        for (let z = 0.2, k = 0; z < R - 0.4; z += 0.5, k++)
+            b.box(0.012, 0.06, 0.48, k % 2 ? red : white, { x: s * 1.306, y: 1.6, z: z + 0.25 });
+        for (let y = 1.6, k = 0; y < 4.1; y += 0.5, k++)
+            b.box(0.06, 0.48, 0.012, k % 2 ? red : white, { x: s * 1.24, y: y + 0.25, z: R + 0.015 });
+        // Roof edge rails and rear door hinges.
+        b.box(0.06, 0.08, R + 0.2, MAT.aluminium, { x: s * 1.29, y: 4.39, z: R / 2 - 0.1 });
+        for (const y of [1.9, 2.9, 3.9])
+            b.box(0.12, 0.16, 0.06, MAT.steel, { x: s * 1.23, y, z: R + 0.03 });
     }
-    b.box(2.4, 0.14, 0.14, standard(0xd0a000, 0.5, 0.3), { y: 0.62, z: 13.6 }); // underride bar
+    // Locking bars on the rear doors.
+    for (const x of [-0.95, -0.35, 0.35, 0.95]) {
+        b.cylinder(0.025, 0.025, 2.6, MAT.chrome, { x, y: 2.9, z: R + 0.05 }, 8);
+        b.box(0.08, 0.22, 0.05, MAT.steel, { x, y: 2.5, z: R + 0.06 });
+    }
+    b.box(2.4, 0.14, 0.14, standard(0xd0a000, 0.5, 0.3), { y: 0.62, z: R - 0.05 }); // underride bar
+    b.box(2.2, 0.12, 0.08, MAT.chassis, { y: 0.98, z: R + 0.03 }); // light bar
+    b.add(new THREE.PlaneGeometry(0.52, 0.114), plateMaterial('01A777LM'), { y: 0.8, z: R + 0.09 });
     return b;
 }
 export function trailerBodyMaterials(side) {
@@ -136,39 +291,81 @@ const PROFILES = {
         cabin: [[2.0, 1.12], [1.25, 1.9], [-2.6, 2.05], [-2.6, 1.13]], width: 1.98, wheelbase: 3.3, r: 0.36, front: 2.65,
     },
 };
+const PLATE_LETTERS = 'ABCDEFGHKLMNPSTXYZ';
+const randomPlate = () => `${String(1 + Math.floor(Math.random() * 95)).padStart(2, '0')}${PLATE_LETTERS[Math.floor(Math.random() * PLATE_LETTERS.length)]}${100 + Math.floor(Math.random() * 899)}${PLATE_LETTERS[Math.floor(Math.random() * 18)]}${PLATE_LETTERS[Math.floor(Math.random() * 18)]}`;
+/** Adds halos at given positions and returns them. */
+function halos(group, color, size, points) {
+    return points.map(([x, y, z]) => { const h = halo(color, size); h.position.set(x, y, z); group.add(h); return h; });
+}
 export function buildCar(kind = pick(['sedan', 'sedan', 'hatch', 'suv', 'suv', 'van'])) {
     const p = PROFILES[kind];
     const body = paint(kind === 'van' ? pick([0xf2f2ee, 0xe8e8e8, 0x1f3f75]) : pick(CAR_PAINT));
+    const brake = MAT.tailLight.clone();
     const b = new PartBuilder();
-    b.add(sideProfile(p.lower, p.width, 0.09), body);
-    // Glass house, with the painted roof and pillars laid over it.
-    b.add(sideProfile(p.cabin, p.width - 0.16, 0.05), MAT.glass);
+    // Smoothed body and glasshouse with generous bevels, so panels read as pressed metal, not boxes.
+    b.add(sideProfile(p.lower, p.width, 0.14, 2), body);
+    b.add(sideProfile(p.cabin, p.width - 0.2, 0.08, 1), MAT.glass);
     const roofTop = Math.max(...p.cabin.map(([, y]) => y));
     const roofFront = p.cabin[1][0], roofBack = p.cabin[2][0];
-    b.box(p.width - 0.2, 0.06, roofFront - roofBack - 0.05, body, { y: roofTop + 0.01, z: -(roofFront + roofBack) / 2 }, 0.02);
-    if (kind !== 'van') {
-        const bx = (roofFront + roofBack) / 2 - 0.15;
-        for (const s of [-1, 1])
-            b.box(0.05, roofTop - p.cabin[0][1], 0.1, body, { x: s * (p.width / 2 - 0.08), y: (roofTop + p.cabin[0][1]) / 2, z: -bx });
-    }
+    b.box(p.width - 0.26, 0.07, roofFront - roofBack - 0.12, body, { y: roofTop - 0.01, z: -(roofFront + roofBack) / 2 }, 0.03);
     const f = p.front, back = Math.min(...p.lower.map(([x]) => x));
+    const beltY = p.cabin[0][1];
     const lightY = p.lower[3][1] - 0.1;
     for (const s of [-1, 1]) {
-        b.box(0.42, 0.13, 0.05, MAT.headLight, { x: s * (p.width / 2 - 0.3), y: lightY, z: -f + 0.04 }, 0.02);
-        b.box(0.4, 0.14, 0.05, MAT.tailLight, { x: s * (p.width / 2 - 0.28), y: lightY + 0.05, z: -back - 0.03 }, 0.02);
-        b.box(0.1, 0.1, 0.18, MAT.plastic, { x: s * (p.width / 2 + 0.04), y: p.cabin[0][1] + 0.12, z: -p.cabin[0][0] + 0.25 }, 0.03); // mirrors
-        for (const z of [-p.wheelbase / 2, p.wheelbase / 2])
+        // B-pillar, door shut lines, handles and mirrors.
+        if (kind !== 'van')
+            b.box(0.05, roofTop - beltY, 0.12, MAT.plastic, { x: s * (p.width / 2 - 0.1), y: (roofTop + beltY) / 2, z: -((roofFront + roofBack) / 2 - 0.15) });
+        const doors = kind === 'hatch' ? [0.85, -0.45] : [1.05, -0.2, -1.4];
+        for (const dz of doors)
+            b.box(0.012, beltY - 0.38, 0.02, MAT.plastic, { x: s * (p.width / 2 + 0.002), y: (beltY + 0.38) / 2, z: -dz });
+        for (const dz of doors.slice(0, -1))
+            b.box(0.03, 0.035, 0.16, MAT.chrome, { x: s * (p.width / 2 + 0.01), y: beltY - 0.12, z: -(dz - 0.25) }, 0.01);
+        b.box(0.1, 0.11, 0.2, body, { x: s * (p.width / 2 + 0.05), y: beltY + 0.1, z: -p.cabin[0][0] + 0.3 }, 0.04);
+        // Light clusters.
+        b.box(0.46, 0.14, 0.06, MAT.headLight, { x: s * (p.width / 2 - 0.32), y: lightY, z: -f + 0.06 }, 0.03);
+        b.box(0.07, 0.07, 0.04, MAT.amber, { x: s * (p.width / 2 - 0.08), y: lightY, z: -f + 0.09 });
+        b.box(0.44, 0.15, 0.06, brake, { x: s * (p.width / 2 - 0.3), y: lightY + 0.06, z: -back - 0.05 }, 0.03);
+        // Wheels under dark arch liners.
+        for (const z of [-p.wheelbase / 2, p.wheelbase / 2]) {
             b.include(wheelParts(p.r, 0.22, false), { x: s * (p.width / 2 - 0.13), y: p.r, z: z - 0.1 });
+            b.add(wheelArch(p.r, 0.26), MAT.arch, { x: s * (p.width / 2 - 0.13), y: p.r, z: z - 0.1 });
+        }
     }
-    b.box(p.width - 0.1, 0.16, 0.12, MAT.plastic, { y: 0.4, z: -f + 0.05 }, 0.04);
-    b.box(p.width - 0.1, 0.16, 0.12, MAT.plastic, { y: 0.4, z: -back - 0.05 }, 0.04);
+    // Grille, bumpers, plates and underbody.
+    b.box(p.width * 0.42, 0.14, 0.04, MAT.plastic, { y: lightY - 0.02, z: -f + 0.04 }, 0.02);
+    b.box(p.width * 0.42, 0.02, 0.045, MAT.chrome, { y: lightY + 0.05, z: -f + 0.035 });
+    b.box(p.width - 0.08, 0.18, 0.14, MAT.plastic, { y: 0.4, z: -f + 0.06 }, 0.06);
+    b.box(p.width - 0.08, 0.18, 0.14, MAT.plastic, { y: 0.4, z: -back - 0.06 }, 0.06);
+    const plate = plateMaterial(randomPlate());
+    b.add(new THREE.PlaneGeometry(0.52, 0.114), plate, { y: 0.42, z: -f - 0.02, ry: Math.PI });
+    b.add(new THREE.PlaneGeometry(0.52, 0.114), plate, { y: 0.62, z: -back + 0.0 - 0.13 });
     b.box(p.width - 0.3, 0.12, f - back - 0.4, MAT.chassis, { y: 0.25, z: -(f + back) / 2 });
-    return { mesh: b.build(), length: f - back, heavy: false };
+    const mesh = b.build();
+    const hx = p.width / 2 - 0.32;
+    return {
+        mesh, length: f - back, heavy: false,
+        lights: {
+            brake,
+            head: halos(mesh, 0xfff1dc, 1.3, [[-hx, lightY, -f - 0.1], [hx, lightY, -f - 0.1]]),
+            tail: halos(mesh, 0xff2a1a, 0.9, [[-hx, lightY + 0.06, -back + 0.15], [hx, lightY + 0.06, -back + 0.15]]),
+        },
+    };
 }
 const BRANDS = [
     ['NORTHLINE', 'Refrigerated logistics', '#1f4e8c'], ['KESTREL', 'Express parcels', '#c0392b'],
     ['GREENWAY', 'Fresh foods', '#2d7a3e'], ['ATLAS', 'Heavy haulage', '#d4a017'], ['MERIDIAN', 'Freight & storage', '#5b2a86'],
 ];
+/** Brake light and halos for a traffic truck centred on its length. */
+function truckLights(group, length) {
+    const brake = MAT.tailLight.clone();
+    group.traverse((o) => { if (o instanceof THREE.Mesh && o.material === MAT.tailLight)
+        o.material = brake; });
+    return {
+        brake,
+        head: halos(group, 0xfff1dc, 1.5, [[-0.92, 1.27, -length / 2 - 0.1], [0.92, 1.27, -length / 2 - 0.1]]),
+        tail: halos(group, 0xff2a1a, 1.0, [[-0.95, 1.05, length / 2 + 0.1], [0.95, 1.05, length / 2 + 0.1]]),
+    };
+}
 /** A traffic semi: tractor plus box trailer merged into one static model. */
 export function buildRig() {
     const [brand, line, accent] = pick(BRANDS);
@@ -182,14 +379,14 @@ export function buildRig() {
         trailer.include(wheelParts(0.5, 0.55), { x, y: 0.5, z });
     b.include(trailer, { z: 2.2 });
     const group = b.build();
-    const box = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.95, 13.6), trailerBodyMaterials(tex.texture));
-    box.position.set(0, 2.92, 8.8);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.95, TRAILER_BOX_LENGTH), trailerBodyMaterials(tex.texture));
+    box.position.set(0, 2.92, 2.2 + TRAILER_BOX_LENGTH / 2 - 0.2);
     box.castShadow = true;
     group.add(box);
     // Origin is the cab; shift so the model is centred on its length for traffic logic.
-    const length = 3.2 + 2.2 + 13.7;
+    const length = 3.2 + 2.2 + TRAILER_REAR_Z;
     group.children.forEach((c) => { c.position.z -= length / 2 - 3.2; });
-    return { mesh: group, length, heavy: true };
+    return { mesh: group, length, heavy: true, lights: truckLights(group, length) };
 }
 /** A rigid box truck. */
 export function buildBoxTruck() {
@@ -207,5 +404,5 @@ export function buildBoxTruck() {
     group.add(box);
     const length = 9.6;
     group.children.forEach((c) => { c.position.z -= length / 2 - 3.2; });
-    return { mesh: group, length, heavy: true };
+    return { mesh: group, length, heavy: true, lights: truckLights(group, length) };
 }

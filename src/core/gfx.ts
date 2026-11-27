@@ -89,7 +89,9 @@ export const MAT = {
   galvanised: standard(0xb9bec2, 0.5, 0.7),
   aluminium: standard(0xd5d9dd, 0.25, 0.9),
   plastic: standard(0x1d1f22, 0.65),
+  arch: new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.85, side: THREE.DoubleSide }),
   rubber: new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.92, side: THREE.DoubleSide }),
+  tyre: new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.9, side: THREE.DoubleSide }),
   rim: new THREE.MeshStandardMaterial({ color: 0xc9ccd0, roughness: 0.3, metalness: 0.9, side: THREE.DoubleSide }),
   glass: new THREE.MeshPhysicalMaterial({ color: 0x0c141b, roughness: 0.04, metalness: 0.1, clearcoat: 1, envMapIntensity: 1.6 }),
   chassis: standard(0x202225, 0.7, 0.3),
@@ -171,9 +173,9 @@ export class PartBuilder {
  * Extrudes a side profile (x forward, y up) across the vehicle's width.
  * The result faces -Z (forward) with the width along X, centred on X = 0.
  */
-export function sideProfile(points: ReadonlyArray<readonly [number, number]>, width: number, bevel = 0.05): THREE.BufferGeometry {
+export function sideProfile(points: ReadonlyArray<readonly [number, number]>, width: number, bevel = 0.05, smooth = 0): THREE.BufferGeometry {
   const shape = new THREE.Shape();
-  points.forEach(([x, y], i) => (i ? shape.lineTo(x, y) : shape.moveTo(x, y)));
+  smoothOutline(points, smooth).forEach(([x, y], i) => (i ? shape.lineTo(x, y) : shape.moveTo(x, y)));
   shape.closePath();
   const depth = Math.max(0.01, width - bevel * 2);
   const geo = new THREE.ExtrudeGeometry(shape, {
@@ -182,6 +184,42 @@ export function sideProfile(points: ReadonlyArray<readonly [number, number]>, wi
   geo.translate(0, 0, -depth / 2);
   geo.rotateY(Math.PI / 2);
   return geo;
+}
+
+let tread: THREE.MeshStandardMaterial | null = null;
+/** Tyre rubber with a moulded tread pattern (normal-mapped blocks around the circumference). */
+function tyreMaterial(): THREE.MeshStandardMaterial {
+  if (tread) return tread;
+  const normal = normalMapFromHeight(128, 4, (u, v) => {
+    const block = (Math.floor(u / 8) + Math.floor(v / 32)) % 2 ? 1 : 0;
+    const groove = Math.abs(((v / 128) * 4) % 1 - 0.5) < 0.06 ? 0 : 1;
+    return block * groove * 0.6 + groove * 0.4;
+  });
+  normal.repeat.set(4, 1);
+  const mat: THREE.MeshStandardMaterial = MAT.tyre.clone();
+  mat.normalMap = normal;
+  mat.normalScale = new THREE.Vector2(1.2, 1.2);
+  tread = mat;
+  return mat;
+}
+
+/** Rounds a closed outline by Chaikin corner cutting, `iterations` times. */
+export function smoothOutline(points: ReadonlyArray<readonly [number, number]>, iterations: number): Array<[number, number]> {
+  let pts = points.map(([x, y]) => [x, y] as [number, number]);
+  for (let k = 0; k < iterations; k++) {
+    const out: Array<[number, number]> = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+      out.push([ax * 0.75 + bx * 0.25, ay * 0.75 + by * 0.25], [ax * 0.25 + bx * 0.75, ay * 0.25 + by * 0.75]);
+    }
+    pts = out;
+  }
+  return pts;
+}
+
+/** A dark plastic wheel-arch liner over a wheel of radius `r`, axle along X. */
+export function wheelArch(r: number, width: number): THREE.BufferGeometry {
+  return new THREE.CylinderGeometry(r + 0.06, r + 0.06, width, 18, 1, true, 0, Math.PI).rotateZ(Math.PI / 2);
 }
 
 /** A tyre and rim pair whose axle lies along X. */
@@ -196,15 +234,19 @@ export function wheelParts(radius: number, width: number, spokes = true): PartBu
   ].map(([r, y]) => new THREE.Vector2(r * radius, y));
   const rim = new THREE.LatheGeometry(rimProfile, 24);
   const b = new PartBuilder()
-    .add(tyre, MAT.rubber, { rz: Math.PI / 2 })
+    .add(tyre, tyreMaterial(), { rz: Math.PI / 2 })
     .add(rim, MAT.rim, { rz: Math.PI / 2 })
     .add(rim, MAT.rim, { rz: -Math.PI / 2 });
-  if (spokes) {
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2;
-      const r = radius * 0.4;
-      b.cylinder(radius * 0.035, radius * 0.035, 0.05, MAT.chrome, { x: w * 0.62, y: Math.sin(a) * r, z: Math.cos(a) * r, rz: Math.PI / 2 }, 6);
+  // Wheel nuts and a hub cap on both faces.
+  for (const side of [-1, 1]) {
+    if (spokes) {
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        const r = radius * 0.36;
+        b.cylinder(radius * 0.035, radius * 0.035, 0.05, MAT.chrome, { x: side * w * 0.62, y: Math.sin(a) * r, z: Math.cos(a) * r, rz: Math.PI / 2 }, 6);
+      }
     }
+    b.cylinder(radius * 0.16, radius * 0.2, 0.08, MAT.chrome, { x: side * w * 0.9, rz: Math.PI / 2 }, 14);
   }
   return b;
 }
@@ -226,6 +268,32 @@ export const FONT = (weight: number, px: number): string => `${weight} ${px}px O
 /** A material for sign faces: slightly self-lit, like retroreflective sheeting. */
 export const signMaterial = (tex: THREE.Texture): THREE.MeshStandardMaterial =>
   new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.18 });
+
+let glow: THREE.Texture | null = null;
+/** A soft radial glow for light halos (used with additive blending). */
+export function glowTexture(): THREE.Texture {
+  if (glow) return glow;
+  const tex = new PaintedTexture(64, 64, (ctx, w, h) => {
+    const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.2, 'rgba(255,255,255,.55)');
+    g.addColorStop(0.5, 'rgba(255,255,255,.12)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  });
+  glow = tex.texture;
+  return glow;
+}
+
+/** An additive halo sprite; set its material opacity to light it up. */
+export function halo(color: number, size: number): THREE.Sprite {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTexture(), color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  s.scale.setScalar(size);
+  return s;
+}
 
 /** Road surfaces that darken and turn glossy when wet. */
 const wetSurfaces: Array<{ mat: THREE.MeshStandardMaterial; roughness: number; color: THREE.Color }> = [];

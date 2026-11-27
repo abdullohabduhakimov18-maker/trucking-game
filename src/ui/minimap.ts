@@ -1,79 +1,71 @@
-import { HIGHWAY, type Road } from '../core/road';
+import { CITY_HALF, LINES, lineAt, type City } from '../core/city';
+import { ROAD_HALF } from '../core/config';
 
-export interface RouteLeg { road: Road; from: number; to: number }
+const RANGE = 260; // metres from the centre of the map to its edge
 
-const RANGE = 650; // metres from the centre to the edge of the map
-
-/** A heading-up GPS map: nearby roads, the planned route and the truck. */
+/** A heading-up GPS map of the streets around the truck, with the route and destination. */
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D | null;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly city: City) {
     this.ctx = canvas.getContext('2d');
   }
 
-  draw(x: number, z: number, heading: number, highwayT: number, roads: readonly Road[], route: readonly RouteLeg[], target: { x: number; z: number } | null): void {
+  draw(x: number, z: number, heading: number, route: ReadonlyArray<{ x: number; z: number }>, target: { x: number; z: number } | null): void {
     const ctx = this.ctx;
     if (!ctx) return;
     const css = this.canvas.clientWidth;
     if (!css) return;
     const px = Math.round(css * Math.min(devicePixelRatio || 1, 2));
     if (this.canvas.width !== px) { this.canvas.width = px; this.canvas.height = px; }
-    const r = px / 2;
-    const scale = r / RANGE;
-    const c = Math.cos(heading), s = Math.sin(heading);
-    const project = (wx: number, wz: number): [number, number] => {
-      const dx = wx - x, dz = wz - z;
-      const right = dx * c - dz * s;
-      const up = -dx * s - dz * c;
-      return [r + right * scale, r - up * scale];
-    };
+    const r = px / 2, scale = r / RANGE;
     ctx.clearRect(0, 0, px, px);
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(r, r, r, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.fillStyle = '#22352a';
-    ctx.fillRect(0, 0, px, px);
-
-    const polyline = (road: Road, from: number, to: number, step: number) => {
-      ctx.beginPath();
-      let first = true;
-      for (let t = from; t <= to; t += step) {
-        const f = road.frame(t);
-        if (Math.abs(f.x - x) > RANGE * 1.6 || Math.abs(f.z - z) > RANGE * 1.6) { first = true; continue; }
-        const [sx, sy] = project(f.x, f.z);
-        if (first) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
-        first = false;
-      }
-      ctx.stroke();
-    };
-    ctx.lineCap = ctx.lineJoin = 'round';
-    for (const road of roads) {
-      ctx.strokeStyle = road === HIGHWAY ? '#d9d4c3' : '#a9a493';
-      ctx.lineWidth = Math.max(road === HIGHWAY ? 7 : 4, (road === HIGHWAY ? 33 : 10) * scale);
-      if (road === HIGHWAY) polyline(road, highwayT - RANGE * 1.8, highwayT + RANGE * 1.8, 12);
-      else polyline(road, -10, road.length + 30, 12);
+    ctx.beginPath(); ctx.arc(r, r, r, 0, Math.PI * 2); ctx.clip();
+    // Rotate the world so the truck's heading points up.
+    ctx.translate(r, r);
+    ctx.rotate(heading);
+    ctx.scale(scale, scale);
+    ctx.translate(-x, -z);
+    ctx.fillStyle = '#5d6b55';
+    ctx.fillRect(x - RANGE * 1.5, z - RANGE * 1.5, RANGE * 3, RANGE * 3);
+    // Streets.
+    ctx.fillStyle = '#e4dfd2';
+    for (let i = 0; i < LINES; i++) {
+      const c = lineAt(i);
+      ctx.fillRect(-CITY_HALF - ROAD_HALF, c - ROAD_HALF, 2 * CITY_HALF + 2 * ROAD_HALF, 2 * ROAD_HALF);
+      ctx.fillRect(c - ROAD_HALF, -CITY_HALF - ROAD_HALF, 2 * ROAD_HALF, 2 * CITY_HALF + 2 * ROAD_HALF);
     }
-    ctx.strokeStyle = '#3d8bff';
-    ctx.lineWidth = Math.max(4, 7 * scale);
-    for (const leg of route) polyline(leg.road, Math.min(leg.from, leg.to), Math.max(leg.from, leg.to), 8);
+    // Blocks and buildings.
+    for (const b of this.city.blocks) {
+      ctx.fillStyle = b.kind === 'park' ? '#4f7a3e' : b.kind === 'warehouse' ? '#5a6066' : '#3c4650';
+      ctx.fillRect(b.curb.x0, b.curb.z0, b.curb.x1 - b.curb.x0, b.curb.z1 - b.curb.z0);
+    }
+    ctx.fillStyle = '#56616c';
+    for (const b of this.city.buildings) ctx.fillRect(b.x0, b.z0, b.x1 - b.x0, b.z1 - b.z0);
+    // Route.
+    if (route.length > 1) {
+      ctx.strokeStyle = '#3d8bff';
+      ctx.lineWidth = 6 / scale + 4;
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.beginPath();
+      route.forEach((p, k) => (k ? ctx.lineTo(p.x, p.z) : ctx.moveTo(p.x, p.z)));
+      ctx.stroke();
+    }
     if (target) {
-      const [tx, ty] = project(target.x, target.z);
       ctx.fillStyle = '#ffcc00';
-      ctx.beginPath(); ctx.arc(tx, ty, Math.max(5, px * 0.03), 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(target.x, target.z, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#1f2a24'; ctx.lineWidth = 3; ctx.stroke();
     }
     ctx.restore();
     // The truck, always pointing up.
-    ctx.fillStyle = '#fff';
-    ctx.strokeStyle = '#d7141a';
-    ctx.lineWidth = px * 0.012;
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#d7141a'; ctx.lineWidth = px * 0.012;
     ctx.beginPath();
     ctx.moveTo(r, r - px * 0.05); ctx.lineTo(r + px * 0.032, r + px * 0.035); ctx.lineTo(r, r + px * 0.018); ctx.lineTo(r - px * 0.032, r + px * 0.035);
     ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,.8)';
+    ctx.fillStyle = 'rgba(255,255,255,.85)';
     ctx.font = `700 ${Math.round(px * 0.07)}px Overpass, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText('N', r - Math.sin(-heading) * r * 0.82, r - Math.cos(-heading) * r * 0.82 + px * 0.025);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('N', r + Math.sin(heading) * r * 0.84, r - Math.cos(heading) * r * 0.84);
   }
 }

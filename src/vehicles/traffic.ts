@@ -1,309 +1,301 @@
-import type * as THREE from 'three';
-import { EDGE, HALF_TRUCK_WIDTH } from '../core/config';
-import { clamp, rand, shuffle } from '../core/math';
-import { HIGHWAY, JUNCTION_HALF, junctionIndexNear, junctionOf, junctionT, laneCentre, placeOnRoad, roadGrade } from '../core/road';
-import { buildBoxTruck, buildCar, buildRig, type TrafficModel } from './models';
-import type { Truck } from './truck';
+import * as THREE from 'three';
+import {
+  DIR_VEC, LINES, axisOf, inBounds, nodePos, opposite, rightOf, signalAt, step, turnOf, type Dir, type Node,
+} from '../core/city';
+import { LANE_W, STOP_LINE } from '../core/config';
+import { clamp, rand, wrapAngle } from '../core/math';
+import { smoothstep } from '../core/noise';
+import { buildBoxTruck, buildCar, type TrafficModel } from './models';
 
-const CAR_HALF_WIDTH = 0.98;
-/** Lateral distance at which a car and a point on the rig's centreline overlap. */
-const SIDE_CONTACT = CAR_HALF_WIDTH + HALF_TRUCK_WIDTH;
-/** Half the spacing between the rig's body points, plus a little margin. */
-const BODY_HALF_STEP = 1.25;
+/** A path through the streets as a polyline with cumulative distances. */
+class Path {
+  readonly xs: number[] = [];
+  readonly zs: number[] = [];
+  readonly cum: number[] = [0];
 
-interface Vehicle {
-  mesh: THREE.Group;
-  length: number;
-  heavy: boolean;
-  t: number;
-  l: number;
+  constructor(points: Array<[number, number]>) {
+    for (const [x, z] of points) {
+      if (this.xs.length) {
+        const i = this.xs.length - 1;
+        this.cum.push(this.cum[i] + Math.hypot(x - this.xs[i], z - this.zs[i]));
+      }
+      this.xs.push(x);
+      this.zs.push(z);
+    }
+  }
+
+  get length(): number { return this.cum[this.cum.length - 1]; }
+
+  /** Position and heading at distance `s`. */
+  at(s: number): { x: number; z: number; heading: number } {
+    const n = this.xs.length;
+    let i = 1;
+    while (i < n - 1 && this.cum[i] < s) i++;
+    const a = i - 1;
+    const seg = this.cum[i] - this.cum[a] || 1;
+    const f = clamp((s - this.cum[a]) / seg, 0, 1);
+    const dx = this.xs[i] - this.xs[a], dz = this.zs[i] - this.zs[a];
+    return { x: this.xs[a] + dx * f, z: this.zs[a] + dz * f, heading: Math.atan2(-dx, -dz) };
+  }
+}
+
+const laneOffset = (lane: number) => LANE_W / 2 + lane * LANE_W;
+
+/** Straight run from one intersection to the next, changing lane smoothly early on if needed. */
+function lanePath(from: Node, d: Dir, laneIn: number, laneOut: number): Path {
+  const a = nodePos(from), b = nodePos(step(from, d));
+  const [dx, dz] = DIR_VEC[d];
+  const [rx, rz] = rightOf(d);
+  const pts: Array<[number, number]> = [];
+  const len = Math.hypot(b.x - a.x, b.z - a.z) - 2 * STOP_LINE;
+  for (let s = 0; s <= len + 0.01; s += 5) {
+    const off = laneOffset(laneIn) + (laneOffset(laneOut) - laneOffset(laneIn)) * smoothstep(12, 50, s);
+    pts.push([a.x + dx * (STOP_LINE + s) + rx * off, a.z + dz * (STOP_LINE + s) + rz * off]);
+  }
+  return new Path(pts);
+}
+
+/** A turn (or straight crossing) through an intersection, as a quadratic Bézier curve. */
+function turnPath(node: Node, inDir: Dir, outDir: Dir, laneIn: number, laneOut: number): Path {
+  const c = nodePos(node);
+  const [ix, iz] = DIR_VEC[inDir], [ox, oz] = DIR_VEC[outDir];
+  const [irx, irz] = rightOf(inDir), [orx, orz] = rightOf(outDir);
+  const sx = c.x - ix * STOP_LINE + irx * laneOffset(laneIn), sz = c.z - iz * STOP_LINE + irz * laneOffset(laneIn);
+  const ex = c.x + ox * STOP_LINE + orx * laneOffset(laneOut), ez = c.z + oz * STOP_LINE + orz * laneOffset(laneOut);
+  let cx = (sx + ex) / 2, cz = (sz + ez) / 2;
+  if (inDir !== outDir) {
+    const k = (ex - sx) * ix + (ez - sz) * iz;
+    cx = sx + ix * k;
+    cz = sz + iz * k;
+  }
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i <= 12; i++) {
+    const t = i / 12, u = 1 - t;
+    pts.push([u * u * sx + 2 * u * t * cx + t * t * ex, u * u * sz + 2 * u * t * cz + t * t * ez]);
+  }
+  return new Path(pts);
+}
+
+interface Car extends TrafficModel {
+  path: Path;
+  s: number;
   speed: number;
-  /** Position at the previous simulation step, for interpolated rendering. */
-  prevT: number;
-  prevL: number;
-}
-
-interface Oncoming extends Vehicle { desiredSpeed: number }
-
-interface Car extends Vehicle {
-  lane: number;
   desired: number;
-  cooldown: number;
-  lateralRate: number;
-  /** Seconds spent stuck behind the player. */
+  /** Phase: driving a lane towards `node`, or turning through `node`. */
+  phase: 'lane' | 'turn';
+  node: Node;
+  dir: Dir;
+  lane: number;
+  nextDir: Dir;
+  x: number; z: number; heading: number;
+  px: number; pz: number; ph: number;
   waiting: number;
-  /** Visual heading offset while changing lanes, eased so cars never snap round. */
-  smoothYaw: number;
+  lastSpeed: number;
 }
 
-type Point = { t: number; l: number };
+type Point = { x: number; z: number };
 
-export type SignalState = 'green' | 'amber' | 'red';
-/** Traffic-light state at junction `k` for traffic on the highway or on the side roads. */
-export type SignalQuery = (k: number, approach: 'highway' | 'local') => SignalState;
-
-/** Stop lines sit just before the junction box. */
-const STOP_OFFSET = JUNCTION_HALF - 2;
-const COMFORT_DECEL = 3.5;
-
-function makeModel(i: number): TrafficModel {
-  if (i % 7 === 0) return buildRig();
-  if (i % 11 === 3) return buildBoxTruck();
-  return buildCar();
-}
+const NEAR = 430;
 
 /**
- * Same-direction traffic with car-following and gap-checked lane changes, plus visual
- * oncoming traffic on the far carriageway. Traffic sees the whole player rig, cab and trailer,
- * so it slows, queues and steers around it instead of driving through it.
+ * City traffic: cars and vans follow lanes, choose left, right or straight at every
+ * intersection, obey the lights, give way when turning left, and queue behind the rig.
  */
 export class Traffic {
   private readonly cars: Car[] = [];
-  private readonly oncoming: Oncoming[] = [];
   private body: Point[] = [];
+  time = 0;
 
-  constructor(scene: THREE.Scene, private readonly truck: Truck, private readonly signal: SignalQuery) {
-    for (let i = 0; i < 26; i++) {
-      const m = makeModel(i);
+  constructor(scene: THREE.Scene, count = 34) {
+    for (let i = 0; i < count; i++) {
+      const m = i % 9 === 4 ? buildBoxTruck() : buildCar();
       scene.add(m.mesh);
-      this.cars.push({ ...m, t: 0, l: 0, prevT: 0, prevL: 0, speed: 0, lane: 0, desired: 0, cooldown: 0, lateralRate: 0, waiting: 0, smoothYaw: 0 });
-    }
-    for (let i = 0; i < 14; i++) {
-      const m = makeModel(i + 3);
-      scene.add(m.mesh);
-      this.oncoming.push({ ...m, t: 0, l: 0, prevT: 0, prevL: 0, speed: 0, desiredSpeed: 0 });
+      const car = { ...m, s: 0, speed: 0, desired: 0, phase: 'lane', node: { i: 0, j: 0 }, dir: 0, lane: 0, nextDir: 0, x: 0, z: 0, heading: 0, px: 0, pz: 0, ph: 0, waiting: 0, lastSpeed: 0 } as unknown as Car;
+      this.cars.push(car);
     }
   }
 
-  /** The rig's centreline in highway coordinates, or nothing when it is away up a side road. */
-  private truckOnHighway(): Point[] {
-    const tr = this.truck;
-    if (tr.road === HIGHWAY) return tr.bodyPoints();
-    const j = junctionOf(tr.road);
-    if (!j || tr.t > 60) return [];
-    return tr.bodyPoints(HIGHWAY, j.t);
+  private options(node: Node, inDir: Dir): Dir[] {
+    return ([0, 1, 2, 3] as Dir[]).filter((d) => d !== opposite(inDir) && inBounds(step(node, d)));
   }
 
-  /** Where the truck is along the highway, for spawning traffic around it. */
-  private get anchorT(): number {
-    const tr = this.truck;
-    if (tr.road === HIGHWAY) return tr.t;
-    return junctionOf(tr.road)?.t ?? tr.t;
+  private chooseNext(car: Car): void {
+    const opts = this.options(car.node, car.dir);
+    const weights = opts.map((d) => { const t = turnOf(car.dir, d); return t === 0 ? 0.55 : t === 1 ? 0.25 : 0.2; });
+    let r = Math.random() * weights.reduce((a, b) => a + b, 0);
+    car.nextDir = opts[opts.length - 1];
+    for (let k = 0; k < opts.length; k++) { r -= weights[k]; if (r <= 0) { car.nextDir = opts[k]; break; } }
   }
 
-  /** Distance to a stop line a vehicle must stop at, or Infinity. `dir` is +1 for our carriageway. */
-  private redLightGap(front: number, speed: number, dir: 1 | -1): number {
-    const k = junctionIndexNear(front + dir * 200);
-    const line = junctionT(k) - dir * STOP_OFFSET;
-    const gap = (line - front) * dir;
-    if (gap < -0.5 || gap > 220) return Infinity;
-    const state = this.signal(k, 'highway');
-    if (state === 'green') return Infinity;
-    // On amber, carry on if stopping would need hard braking.
-    if (state === 'amber' && gap < (speed * speed) / (2 * COMFORT_DECEL)) return Infinity;
-    return Math.max(0, gap);
+  /** Starts a car down the lane leaving `from` in direction `d`. */
+  private enterLane(car: Car, from: Node, d: Dir, laneIn: number): void {
+    car.node = step(from, d);
+    car.dir = d;
+    this.chooseNext(car);
+    const turn = turnOf(d, car.nextDir);
+    const laneOut = turn === 1 ? 1 : turn === -1 ? 0 : laneIn;
+    car.lane = laneOut;
+    car.path = lanePath(from, d, laneIn, laneOut);
+    car.phase = 'lane';
+    car.s = 0;
   }
 
-  reset(): void {
-    this.body = this.truckOnHighway();
-    const t = this.anchorT;
-    for (const c of this.cars) this.spawn(c, t + rand(-200, 1000));
-    for (const o of this.oncoming) this.spawnOncoming(o, t + rand(-150, 1500));
-  }
-
-  private laneFree(lane: number, t: number, behind: number, ahead: number, self: Car): boolean {
-    const centre = laneCentre(lane);
-    return !this.cars.some((o) => o !== self && (o.lane === lane || Math.abs(o.l - centre) < 2.6)
-      && o.t + o.length / 2 > t - behind && o.t - o.length / 2 < t + ahead);
-  }
-
-  /** Whether any part of the rig is in `lane` between `t - behind` and `t + ahead`. */
-  private truckInLane(lane: number, t: number, behind: number, ahead: number): boolean {
-    const centre = laneCentre(lane);
-    return this.body.some((p) => Math.abs(p.l - centre) < SIDE_CONTACT + 0.6 && p.t > t - behind && p.t < t + ahead);
-  }
-
-  private spawn(c: Car, t: number): void {
-    for (let tries = 0; tries < 8; tries++) {
-      const lane = Math.floor(Math.random() * 3);
-      if (this.laneFree(lane, t, 25, 25, c) && !this.truckInLane(lane, t, 40, 40)) { c.lane = lane; break; }
-      t += rand(20, 45);
+  private spawn(car: Car, nearX: number, nearZ: number, min: number, max: number): void {
+    for (let tries = 0; tries < 40; tries++) {
+      const from = { i: Math.floor(Math.random() * LINES), j: Math.floor(Math.random() * LINES) };
+      const d = Math.floor(Math.random() * 4) as Dir;
+      if (!inBounds(step(from, d))) continue;
+      const a = nodePos(from), b = nodePos(step(from, d));
+      const dist = Math.hypot((a.x + b.x) / 2 - nearX, (a.z + b.z) / 2 - nearZ);
+      if (dist < min || dist > max) continue;
+      this.enterLane(car, from, d, Math.random() < 0.5 ? 0 : 1);
+      car.s = rand(0, car.path.length * 0.7);
+      const p = car.path.at(car.s);
+      if (this.cars.some((o) => o !== car && o.path && Math.hypot(o.x - p.x, o.z - p.z) < 14)) continue;
+      if (this.body.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 60)) continue;
+      car.desired = car.heavy ? rand(9, 11.5) : rand(11, 14);
+      car.speed = car.desired * 0.6;
+      Object.assign(car, { x: p.x, z: p.z, heading: p.heading, px: p.x, pz: p.z, ph: p.heading, waiting: 0 });
+      return;
     }
-    c.t = t;
-    c.l = laneCentre(c.lane);
-    c.desired = (c.heavy ? rand(22, 25) : rand(25, 33)) - (c.lane === 2 ? 3 : 0);
-    c.speed = c.desired;
-    c.cooldown = rand(1, 4);
-    c.lateralRate = 0;
-    c.waiting = 0;
-    c.prevT = c.t;
-    c.prevL = c.l;
   }
 
-  private spawnOncoming(o: Oncoming, t: number): void {
-    const lane = Math.floor(Math.random() * 3);
-    for (let tries = 0; tries < 6 && this.oncoming.some((q) => q !== o && Math.abs(q.l + laneCentre(lane)) < 1 && Math.abs(q.t - t) < 30); tries++) t += 40;
-    o.t = t;
-    o.l = -laneCentre(lane);
-    o.desiredSpeed = o.heavy ? rand(22, 25) : rand(26, 33) - (lane === 2 ? 3 : 0);
-    o.speed = o.desiredSpeed;
-    o.prevT = o.t;
-    o.prevL = o.l;
+  reset(truckX: number, truckZ: number): void {
+    for (const c of this.cars) this.spawn(c, truckX, truckZ, 40, NEAR);
   }
 
-  step(dt: number): void {
-    const tr = this.truck;
-    const anchor = this.anchorT;
-    this.body = this.truckOnHighway();
-    for (const c of this.cars) { c.prevT = c.t; c.prevL = c.l; }
-    for (const o of this.oncoming) { o.prevT = o.t; o.prevL = o.l; }
-    for (const c of this.cars) {
-      const front = c.t + c.length / 2;
-      // Nearest obstacle ahead in this car's path: other traffic, or any part of the rig.
-      let gap = Infinity;
-      let leaderSpeed = 0;
+  /** May this car proceed past its stop line into the intersection now? */
+  private mayEnter(car: Car): boolean {
+    const n = car.node;
+    const light = signalAt(n.i, n.j, axisOf(car.dir), this.time);
+    if (light === 'red') return false;
+    if (light === 'amber' && car.speed > 2) {
+      // Carry on through amber only when too close to stop comfortably.
+      return car.path.length - car.s < (car.speed * car.speed) / (2 * 3.5);
+    }
+    if (light === 'amber') return false;
+    // Turning left: give way to oncoming traffic going straight or right.
+    if (turnOf(car.dir, car.nextDir) === -1) {
       for (const o of this.cars) {
-        if (o === c || Math.abs(o.l - c.l) > 2.4 || o.t < c.t) continue;
-        const g = o.t - o.length / 2 - front;
-        if (g < gap) { gap = g; leaderSpeed = o.speed; }
+        if (o === car || o.node.i !== n.i || o.node.j !== n.j || o.dir !== opposite(car.dir)) continue;
+        if (turnOf(o.dir, o.nextDir) === -1) continue;
+        const remaining = o.phase === 'turn' ? 0 : o.path.length - o.s;
+        if (remaining < 45 && o.speed > 1) return false;
+        if (o.phase === 'turn') return false;
       }
-      for (const p of this.body) {
-        if (Math.abs(p.l - c.l) > SIDE_CONTACT + 0.35 || p.t < c.t - c.length / 2) continue;
-        const g = p.t - BODY_HALF_STEP - front;
-        if (g < gap) { gap = g; leaderSpeed = Math.max(0, tr.speed); }
-      }
-
-      const red = this.redLightGap(front, c.speed, 1);
-      if (red < gap) { gap = red; leaderSpeed = 0; }
-
-      const safe = 6 + c.speed * 1.3;
-      let target = c.desired;
-      if (gap < safe) target = Math.min(target, leaderSpeed - (safe - gap) * 0.45);
-      if (gap < 2.5) target = 0; // full stop rather than nudge into the obstacle
-      target = Math.max(0, target);
-      // Hard braking is allowed so traffic can always stop in time.
-      c.speed += clamp(target - c.speed, -11 * dt, 2.6 * dt);
-      if (gap < 0.3) c.speed = Math.min(c.speed, leaderSpeed);
-
-      const blockedByTruck = gap < safe * 1.5 && leaderSpeed < 3 && this.body.some((p) => Math.abs(p.l - c.l) < SIDE_CONTACT + 0.35 && p.t > c.t);
-      c.waiting = blockedByTruck ? c.waiting + dt : 0;
-
-      c.cooldown -= dt;
-      if (c.cooldown <= 0 && gap < safe * 1.6 && leaderSpeed < c.desired - 2.5) {
-        for (const lane of shuffle([c.lane - 1, c.lane + 1])) {
-          if (lane < 0 || lane > 2) continue;
-          if (!this.truckInLane(lane, c.t, 20, 45) && this.laneFree(lane, c.t, 20, 35, c)) {
-            c.lane = lane;
-            c.cooldown = rand(4, 7);
-            break;
-          }
-        }
-        if (c.cooldown <= 0) c.cooldown = 0.6;
-      } else if (c.cooldown <= 0 && c.lane < 2 && Math.random() < 0.003) {
-        // Keep right unless overtaking.
-        const lane = c.lane + 1;
-        if (!this.truckInLane(lane, c.t, 30, 45) && this.laneFree(lane, c.t, 25, 40, c)) {
-          c.lane = lane;
-          c.cooldown = rand(5, 9);
-        }
-      }
-
-      // Steer toward the lane centre, but never sideways into the rig.
-      // Ease into and out of lane changes rather than sliding sideways at a constant rate.
-      const wantRate = clamp((laneCentre(c.lane) - c.l) * 1.1, -1.8, 1.8);
-      c.lateralRate += (wantRate - c.lateralRate) * (1 - Math.exp(-dt * 3));
-      let dl = c.lateralRate * dt;
-      if (dl !== 0 && this.body.some((p) => Math.abs(p.t - c.t) < c.length / 2 + BODY_HALF_STEP && Math.abs(p.l - (c.l + dl)) < SIDE_CONTACT + 0.2 && Math.abs(p.l - (c.l + dl)) < Math.abs(p.l - c.l))) dl = 0;
-      if (dl === 0) c.lateralRate = 0;
-      c.l += dl;
-      c.t += c.speed * dt;
-      if (c.t < anchor - 280) this.spawn(c, anchor + rand(650, 1000));
-      else if (c.t > anchor + 1150) this.spawn(c, anchor - rand(230, 320));
     }
-    for (const o of this.oncoming) {
-      // Oncoming traffic follows the car ahead, stops at red lights and for the rig.
-      const front = o.t - o.length / 2;
-      let gap = Infinity, leader = o.desiredSpeed;
-      for (const q of this.oncoming) {
-        if (q === o || Math.abs(q.l - o.l) > 2 || q.t > o.t) continue;
-        const g = front - (q.t + q.length / 2);
-        if (g < gap) { gap = g; leader = q.speed; }
+    // Do not block the box: wait if the exit lane is backed up.
+    return true;
+  }
+
+  /**
+   * `keepClear` are extra points traffic must stop short of: used to hold the street while the
+   * rig pulls out of the warehouse gate.
+   */
+  step(dt: number, body: Point[], truckX: number, truckZ: number, keepClear: Point[] = []): void {
+    this.time += dt;
+    this.body = body;
+    const obstacles = keepClear.length ? [...body, ...keepClear] : body;
+    for (const car of this.cars) {
+      car.px = car.x; car.pz = car.z; car.ph = car.heading;
+      car.lastSpeed = car.speed;
+      const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
+      const half = car.length / 2;
+      let gap = Infinity, leader = car.desired;
+      // Vehicles and the rig ahead within a narrow corridor.
+      for (const o of this.cars) {
+        if (o === car) continue;
+        const rx = o.x - car.x, rz = o.z - car.z;
+        const ahead = rx * fx + rz * fz;
+        if (ahead <= 0 || ahead > 45) continue;
+        const lateral = Math.abs(rx * fz - rz * fx);
+        if (lateral > 1.9) continue;
+        const g = ahead - half - o.length / 2;
+        if (g < gap) { gap = g; leader = o.speed * Math.max(0, Math.cos(wrapAngle(o.heading - car.heading))); }
       }
-      for (const p of this.body) {
-        if (Math.abs(p.l - o.l) > SIDE_CONTACT + 0.35 || p.t > o.t + o.length / 2) continue;
-        const g = front - (p.t + BODY_HALF_STEP);
+      for (const p of obstacles) {
+        const rx = p.x - car.x, rz = p.z - car.z;
+        const ahead = rx * fx + rz * fz;
+        if (ahead <= 0 || ahead > 45) continue;
+        if (Math.abs(rx * fz - rz * fx) > 2.6) continue;
+        const g = ahead - half - 1.4;
         if (g < gap) { gap = g; leader = 0; }
       }
-      const red = this.redLightGap(front, o.speed, -1);
-      if (red < gap) { gap = red; leader = 0; }
-      const safe = 6 + o.speed * 1.3;
-      let target = o.desiredSpeed;
-      if (gap < safe) target = Math.min(target, leader - (safe - gap) * 0.45);
-      if (gap < 2.5) target = 0;
-      o.speed += clamp(Math.max(0, target) - o.speed, -11 * dt, 2.6 * dt);
-      o.t -= o.speed * dt;
-      if (o.t < anchor - 260 || o.t > anchor + 1800) this.spawnOncoming(o, anchor + rand(900, 1500));
-    }
-  }
+      // The stop line.
+      if (car.phase === 'lane') {
+        const toLine = car.path.length - car.s;
+        const g = toLine - half - 0.5;
+        if (toLine < 60 && g < gap && !this.mayEnter(car)) { gap = g; leader = 0; }
+      }
 
-  /** Separates any car that still overlaps the rig, reporting damage through `onHit`. */
-  collide(onHit: (damage: number, message: string) => void): void {
-    const tr = this.truck;
-    const cab = this.body[0];
-    for (const c of this.cars) {
-      for (const p of this.body) {
-        if (Math.abs(c.l - p.l) > SIDE_CONTACT || Math.abs(c.t - p.t) > c.length / 2 + BODY_HALF_STEP) continue;
-        const rel = Math.abs(c.speed - tr.speed);
-        if (p === cab && c.t > p.t) {
-          // The rig ran into a car ahead: shove it forward and slow down.
-          c.t = p.t + c.length / 2 + BODY_HALF_STEP + 0.05;
-          const shared = (c.speed + Math.max(0, tr.speed)) / 2;
-          c.speed = Math.max(c.speed, shared);
-          tr.speed = Math.min(tr.speed, shared);
-          onHit(rel * 1.8 + 1, 'Rear-ended a car!');
-        } else if (c.t < p.t) {
-          // A car caught the rig from behind or alongside: it stops against it.
-          c.t = p.t - c.length / 2 - BODY_HALF_STEP - 0.05;
-          c.speed = Math.min(c.speed, Math.max(0, tr.speed) * 0.9);
-          onHit(rel * 0.6 + 0.4, 'A car hit your trailer');
+      const safe = 4 + car.speed * 1.4;
+      let target = car.desired * (car.phase === 'turn' ? 0.55 : 1);
+      if (gap < safe) target = Math.min(target, leader - (safe - gap) * 0.6);
+      if (gap < 1.5) target = 0;
+      car.speed += clamp(Math.max(0, target) - car.speed, -9 * dt, 2.4 * dt);
+      car.waiting = car.speed < 0.3 ? car.waiting + dt : 0;
+
+      car.s += car.speed * dt;
+      if (car.s >= car.path.length) {
+        const over = car.s - car.path.length;
+        if (car.phase === 'lane') {
+          const turn = turnOf(car.dir, car.nextDir);
+          const outLane = turn === 1 ? 1 : turn === -1 ? 0 : car.lane;
+          car.path = turnPath(car.node, car.dir, car.nextDir, car.lane, outLane);
+          car.phase = 'turn';
+          car.lane = outLane;
         } else {
-          const side = Math.sign(c.l - p.l) || 1;
-          c.l = clamp(p.l + side * (SIDE_CONTACT + 0.05), 2.6, EDGE - 0.8);
-          tr.speed *= 0.97;
-          onHit(2 + rel, 'Sideswipe!');
+          this.enterLane(car, car.node, car.nextDir, car.lane);
         }
-        break;
+        car.s = over;
       }
-    }
-    for (const o of this.oncoming) {
-      for (const p of this.body) {
-        if (Math.abs(o.l - p.l) > SIDE_CONTACT || Math.abs(o.t - p.t) > o.length / 2 + BODY_HALF_STEP) continue;
-        const rel = o.speed + Math.abs(tr.speed);
-        o.t = o.t > p.t ? p.t + o.length / 2 + BODY_HALF_STEP + 0.05 : p.t - o.length / 2 - BODY_HALF_STEP - 0.05;
-        o.speed = 0;
-        tr.speed *= 0.8;
-        onHit(rel * 1.5 + 2, 'Collision with oncoming traffic!');
-        break;
+      const p = car.path.at(car.s);
+      car.x = p.x; car.z = p.z; car.heading = p.heading;
+      // Keep traffic around the player: recycle cars that are far away.
+      if (Math.hypot(car.x - truckX, car.z - truckZ) > NEAR + 120) {
+        this.spawn(car, truckX, truckZ, 220, NEAR);
       }
     }
   }
 
-  /** Places every vehicle, interpolated `alpha` of the way between the last two simulation steps. */
-  sync(alpha = 1): void {
-    const at = (v: Vehicle) => ({ t: v.prevT + (v.t - v.prevT) * alpha, l: v.prevL + (v.l - v.prevL) * alpha });
+  /** Separates cars that touch the rig. Returns the worst impact speed, m/s. */
+  collide(body: Point[], truckSpeed: number): number {
+    let worst = 0;
+    for (const car of this.cars) {
+      const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
+      for (const off of [car.length * 0.3, -car.length * 0.3]) {
+        const cx = car.x + fx * off, cz = car.z + fz * off;
+        for (const p of body) {
+          const d = Math.hypot(cx - p.x, cz - p.z);
+          if (d > 2.4) continue;
+          worst = Math.max(worst, Math.abs(car.speed - Math.abs(truckSpeed) * 0.5));
+          car.s = Math.max(0, car.s - (2.4 - d));
+          car.speed = 0;
+          const q = car.path.at(car.s);
+          car.x = q.x; car.z = q.z;
+        }
+      }
+    }
+    return worst;
+  }
+
+  /** Brake lights while slowing or stopped; head and tail halos after dark. */
+  sync(alpha: number, night = 0): void {
     for (const c of this.cars) {
-      const p = at(c);
-      c.smoothYaw += (-Math.atan2(c.lateralRate, Math.max(c.speed, 3)) - c.smoothYaw) * 0.15;
-      placeOnRoad(c.mesh, p.t, p.l, 0, c.smoothYaw, Math.atan(roadGrade(p.t)));
-    }
-    for (const o of this.oncoming) {
-      const p = at(o);
-      placeOnRoad(o.mesh, p.t, p.l, 0, Math.PI, -Math.atan(roadGrade(p.t)));
+      const braking = c.speed < 0.5 || c.speed < c.lastSpeed - 0.01;
+      c.lights.brake.emissiveIntensity = braking ? 6 : 1.2 + night * 2.5;
+      for (const h of c.lights.head) (h.material as THREE.SpriteMaterial).opacity = night * 0.85;
+      for (const h of c.lights.tail) (h.material as THREE.SpriteMaterial).opacity = (braking ? 0.45 : 0.15) * (0.25 + night);
+      const x = c.px + (c.x - c.px) * alpha, z = c.pz + (c.z - c.pz) * alpha;
+      c.mesh.position.set(x, 0, z);
+      c.mesh.rotation.set(0, c.ph + wrapAngle(c.heading - c.ph) * alpha, 0);
     }
   }
 
-  /** Horns from drivers who have been stuck behind the rig for a while. */
+  /** Longest time any car has been held up behind the rig. */
   get impatience(): number {
-    return this.cars.reduce((m, c) => Math.max(m, c.waiting), 0);
+    let m = 0;
+    for (const c of this.cars) if (c.waiting > m && this.body.some((p) => Math.hypot(p.x - c.x, p.z - c.z) < 30)) m = c.waiting;
+    return m;
   }
 }

@@ -1,13 +1,15 @@
 # Long Haul
 
-A 3D highway trucking game written in TypeScript with three.js.
+A 3D city trucking game written in TypeScript with three.js.
+
+You start in the Long Haul warehouse yard with a loaded semi-trailer. Pick a delivery, pull out of the gate, and follow the turn-by-turn GPS through a city of streets and buildings: left and right turns, traffic lights, other traffic and pedestrians. Stop the whole rig inside the yellow loading zone at the address and set the parking brake to complete the delivery.
 
 ## Run it
 
 ```bash
 npm install
-npm run dev        # opens a local dev server with hot reload
-npm run build      # type-checks, then writes a production build to dist/
+npm run dev        # local dev server with hot reload
+npm run build      # type-check, then a production build in dist/
 ```
 
 ## Controls
@@ -24,50 +26,42 @@ npm run build      # type-checks, then writes a production build to dist/
 | L | Headlights: off, dipped, main beam |
 | V | Mirrors on or off |
 | C | Camera: chase, cab, high |
-| F | Rest (45-minute break or 9-hour sleep) at a truck stop or depot yard |
-| Enter | Drop the trailer in the depot yard instead of docking (20% fee) |
-| H / M / P / R | Horn / sound / pause / recover or call a tow |
+| H / M / P / R | Horn / sound / pause / recover onto the street |
 | F1 | All controls |
 
-## How it plays
+## Rules of the road
 
-Pick a delivery to a depot at the end of a side road. Drive Highway 9, signal, and turn left or right at the right junction (traffic lights included). At the depot, reverse the trailer onto the assigned loading dock and set the parking brake. The trailer is stable going forward and unstable in reverse, so it can jack-knife.
-
-Real-world systems: a 12-speed automated gearbox with a manual mode, torque curve, 90 km/h limiter, engine brake, air brakes with pressure, a parking brake, cargo weight and hills, day and night with headlights, rain and wet roads with less grip, speed limits and cameras, red lights, signalling and wrong-way fines, EU-style driving hours, and tiredness. Game time runs 20 times faster than real time.
+The city limit for trucks is 50 km/h (10 km/h in the yard). You are fined for running red lights, turning without signalling, speeding, driving on the pavement and driving on the wrong side of the road. Collisions damage the cargo and cost repairs.
 
 ## Code layout
 
 ```
 src/
   main.ts               entry point
-  game.ts               game loop, state machine, camera rig, job flow
+  game.ts               game loop, jobs, rules, GPS guidance, camera and mirrors
   core/
-    config.ts           tuning constants
-    road.ts             road network: highway, junctions, side roads, speed limits
-    network.ts          spatial index of nearby roads
-    ground.ts           terrain height beside any road
-    depot.ts            depot yard and loading-dock layout
+    city.ts             street grid, names, blocks, buildings, warehouse, signals, routing, addresses
+    config.ts           dimensions and tuning
     environment.ts      game clock, sun, weather
-    jobs.ts             job offers, deadlines, payouts
-    gfx.ts              mesh and canvas-texture helpers
-    math.ts             small numeric and formatting utilities
+    jobs.ts             delivery offers and payouts
+    gfx.ts              materials, canvas textures, geometry helpers
+    math.ts, noise.ts   utilities
   vehicles/
-    truck.ts            tractor and trailer model, driving physics, gearbox
-    traffic.ts          car-following and lane-change AI, collisions
+    truck.ts            tractor and trailer: drivetrain, air brakes, steering, trailer kinematics, lights
+    traffic.ts          city traffic: lanes, turns at intersections, lights, giving way
+    models.ts           truck, car and van models
   world/
-    roadMesh.ts         streamed road surface, median barrier, lamps
-    forest.ts           instanced roadside trees
-    props.ts            fuel station, depot, speed camera, guide signs
-    sky.ts              physical sky, day/night lighting, clouds, stars, rain, fog
-    terrain.ts          streamed hilly terrain and distant mountains
-    localRoads.ts       side roads and depots
-    junctions.ts        crossroads, traffic lights, direction signs
+    cityMesh.ts         streets, crossings, pavements, buildings, lamps, trees, signals, warehouse
+    pedestrians.ts      people on the pavements
+    marker.ts           the active loading zone, beacon and business sign
+    sky.ts              physical sky, day and night, clouds, stars, rain, fog
+    horizon.ts          countryside and distant mountains
+    vegetation.ts       tree geometry
   ui/
-    hud.ts              DOM HUD, menus, results
-    input.ts            keyboard and touch input
-    audio.ts            synthesised engine, engine brake, horn, indicators, air brakes, rain
+    hud.ts, styles.css  on-screen display and menus
     minimap.ts          heading-up GPS map
-    styles.css
+    input.ts            keyboard and touch
+    audio.ts            engine (sampled combustion pulses), turbo, engine brake, horn, indicators, air brakes, rain
 ```
 
 `scripts/build-static.mjs` builds a copy that needs no bundler: compiled ES modules plus an import map that loads three.js from a CDN.

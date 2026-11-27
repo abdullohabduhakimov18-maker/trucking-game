@@ -74,10 +74,9 @@ export const KEY_HELP: ReadonlyArray<readonly [string, string]> = [
   ['L', 'Headlights: off, dipped, main beam'],
   ['V', 'Mirrors on / off'],
   ['C', 'Camera: chase, cab, high'],
-  ['F', 'Rest at a truck stop or depot'],
-  ['Enter', 'Drop the trailer in the depot yard'],
   ['H', 'Horn'],
-  ['R', 'Recover onto the road / call a tow'],
+  ['R', 'Recover the truck onto the street'],
   ['M', 'Sound on / off'],
+  ['− / =', 'Volume down / up'],
   ['P', 'Pause'],
 ];

@@ -1,36 +1,21 @@
 import * as THREE from 'three';
 import {
-  BARRIER_HALF, FINAL_DRIVE, GEAR_RATIOS, GRIP_LIMIT, HALF_TRUCK_WIDTH, IDLE_RPM, REDLINE_RPM,
-  SPEED_LIMITER, TRACTOR_MASS, TRAILER_LENGTH, TRAILER_MASS, WHEELBASE, WHEEL_RADIUS,
+  CURB_HEIGHT, FINAL_DRIVE, GEAR_RATIOS, GRIP_LIMIT, IDLE_RPM, REDLINE_RPM,
+  SPEED_LIMITER, TRACTOR_MASS, TRAILER_BOX_LENGTH, TRAILER_LENGTH, TRAILER_MASS, WHEELBASE, WHEEL_RADIUS,
 } from '../core/config';
-import { PaintedTexture, emissive, wheelParts } from '../core/gfx';
-import { groundHeightOn } from '../core/ground';
+import { PaintedTexture, emissive, halo, wheelParts } from '../core/gfx';
 import { clamp, wrapAngle } from '../core/math';
-import { valueNoise } from '../core/noise';
-import { HIGHWAY, laneCentre, type Road } from '../core/road';
 import type { Controls } from '../ui/input';
 import {
-  TRACTOR_WHEELS, TRAILER_WHEELS, paintTrailerSide, tractorBody, trailerBodyMaterials, trailerChassis,
+  TRACTOR_WHEELS, TRAILER_REAR_Z, TRAILER_WHEELS, drawLogistmateWordmark, paintLogistmateSide, tractorBody, trailerBodyMaterials, trailerChassis,
 } from './models';
-
-/** Where the truck may drive at a given spot, supplied by the game from the road network. */
-export interface Limits {
-  min: number;
-  max: number;
-  /** A median barrier separates the carriageways here. */
-  barrier: boolean;
-  /** The surface under the truck is paved (otherwise grass). */
-  paved: boolean;
-}
 
 export interface DriveContext {
   tonnes: number;
   /** Tyre grip multiplier (1 dry, about 0.7 soaked). */
   grip: number;
-  /** Extra yaw rate from a drowsy driver, rad/s. */
-  drift: number;
-  limits(road: Road, t: number, l: number): Limits;
-  onHit(damage: number, message: string): void;
+  /** True where the ground is a raised pavement rather than road. */
+  raised(x: number, z: number): boolean;
   onSlide(): void;
   onWarning(message: string): void;
 }
@@ -38,8 +23,9 @@ export interface DriveContext {
 export type Indicator = 'left' | 'right' | 'hazard' | null;
 
 const GRAVITY = 9.81;
-const BARRIER_CLEARANCE = BARRIER_HALF + HALF_TRUCK_WIDTH + 0.1;
 const SHIFT_TIME = 0.32;
+const HITCH = 2.2;
+const TRAILER_BOX = TRAILER_REAR_Z;
 const RPM_PER_MS = (ratio: number) => (ratio * FINAL_DRIVE * 60) / (2 * Math.PI * WHEEL_RADIUS);
 
 /** Torque curve of a 13-litre diesel, N·m at full load. */
@@ -53,15 +39,13 @@ function engineTorque(rpm: number): number {
 }
 
 /**
- * The player's tractor unit and articulated trailer: drivetrain, air brakes, steering, trailer
- * kinematics and lights. Physics run in road coordinates on the road the truck is currently on:
- * `t` along it, `l` to the right of its centreline, `yaw` relative to its direction.
+ * The player's tractor unit and articulated trailer, driven freely in world space:
+ * drivetrain, air brakes, bicycle-model steering, trailer kinematics and lights.
  */
 export class Truck {
-  road: Road = HIGHWAY;
-  t = 60;
-  l = laneCentre(2);
-  yaw = 0;
+  x = 0;
+  z = 0;
+  heading = 0;
   speed = 0;
   steer = 0;
   trailerHeading = 0;
@@ -96,23 +80,24 @@ export class Truck {
   brakeLevel = 0;
   yawRate = 0;
   sliding = false;
-  paved = true;
   /** True on the step the air brakes released after a firm application (for the hiss). */
   airRelease = false;
-  private groundBlend = 0;
+  private kerb = 0;
   private wheelSpin = 0;
-  private readonly prev = { t: 60, l: laneCentre(2), yaw: 0, trailerHeading: 0, wheelSpin: 0, steer: 0, ground: 0 };
+  private readonly prev = { x: 0, z: 0, heading: 0, trailerHeading: 0, wheelSpin: 0, steer: 0, kerb: 0 };
 
   readonly cab = new THREE.Group();
   readonly trailer = new THREE.Group();
   private readonly wheels: THREE.Object3D[] = [];
   private readonly steered: THREE.Object3D[] = [];
-  private readonly sideTex = new PaintedTexture(1024, 256);
+  private readonly sideTex = new PaintedTexture(924, 256);
+  private readonly doorTex = new PaintedTexture(512, 128);
   private readonly brakeLights: THREE.MeshStandardMaterial[] = [];
   private readonly indicatorMats = { left: emissive(0xff9a1a, 0), right: emissive(0xff9a1a, 0) };
   private readonly reverseMat = emissive(0xffffff, 0);
   private readonly headLens = emissive(0xfff4dc, 0.3);
   private readonly beams: THREE.SpotLight[] = [];
+  private readonly glows = { head: [] as THREE.Sprite[], tail: [] as THREE.Sprite[], left: [] as THREE.Sprite[], right: [] as THREE.Sprite[] };
 
   constructor(scene: THREE.Scene) {
     this.cab.add(tractorBody(0xa3161a).build());
@@ -132,8 +117,8 @@ export class Truck {
       this.trailer.add(w);
       this.wheels.push(w);
     }
-    const box = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.95, 13.6), trailerBodyMaterials(this.sideTex.texture));
-    box.position.set(0, 2.92, 6.6);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.95, TRAILER_BOX_LENGTH), trailerBodyMaterials(this.sideTex.texture));
+    box.position.set(0, 2.92, TRAILER_BOX_LENGTH / 2 - 0.2);
     box.castShadow = true;
     this.trailer.add(box);
     this.trailer.traverse((o: THREE.Object3D) => {
@@ -146,8 +131,6 @@ export class Truck {
     this.cab.rotation.order = this.trailer.rotation.order = 'YXZ';
     this.paintTrailer(null);
     scene.add(this.cab, this.trailer);
-    this.trailerHeading = this.road.frame(this.t).heading;
-    this.snapshot();
   }
 
   private addLamps(): void {
@@ -156,15 +139,28 @@ export class Truck {
       m.position.set(x, y, z);
       parent.add(m);
     };
+    // logistmate.uz panels on both cab doors.
+    const doorMat = new THREE.MeshStandardMaterial({ map: this.doorTex.texture, roughness: 0.35, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -2 });
+    for (const side of [-1, 1]) {
+      const door = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.48), doorMat);
+      door.position.set(side * 1.285, 1.95, -1.95);
+      door.rotation.y = side * Math.PI / 2;
+      this.cab.add(door);
+    }
     for (const [side, mat] of [[-1, this.indicatorMats.left], [1, this.indicatorMats.right]] as const) {
       lamp(this.cab, mat, 0.16, 0.13, side * 1.21, 1.27, -3.15);
       const repeater = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.16), mat);
       repeater.position.set(side * 1.27, 1.6, -1.6);
       this.cab.add(repeater);
-      lamp(this.trailer, mat, 0.16, 0.15, side * 1.18, 1.05, 13.7);
-      lamp(this.trailer, this.reverseMat, 0.14, 0.12, side * 0.62, 1.05, 13.7);
+      lamp(this.trailer, mat, 0.16, 0.15, side * 1.18, 1.05, TRAILER_REAR_Z + 0.08);
+      lamp(this.trailer, this.reverseMat, 0.14, 0.12, side * 0.62, 1.05, TRAILER_REAR_Z + 0.08);
+      // Halos so lamps read as light sources, especially after dark.
+      const head = halo(0xfff1dc, 1.6); head.position.set(side * 0.92, 1.27, -3.3); this.cab.add(head); this.glows.head.push(head);
+      const tail = halo(0xff2a1a, 1.1); tail.position.set(side * 0.95, 1.05, TRAILER_REAR_Z + 0.2); this.trailer.add(tail); this.glows.tail.push(tail);
+      const front = halo(0xffa31a, 1.0); front.position.set(side * 1.21, 1.27, -3.3); this.cab.add(front);
+      const rear = halo(0xffa31a, 0.9); rear.position.set(side * 1.18, 1.05, TRAILER_REAR_Z + 0.2); this.trailer.add(rear);
+      (side < 0 ? this.glows.left : this.glows.right).push(front, rear);
       lamp(this.cab, this.headLens, 0.48, 0.18, side * 0.92, 1.27, -3.16);
-      // Headlight beams.
       const beam = new THREE.SpotLight(0xfff1dc, 0, 140, 0.42, 0.55, 1.6);
       beam.position.set(side * 0.92, 1.3, -3.2);
       beam.target.position.set(side * 1.5, 0, -40);
@@ -173,10 +169,13 @@ export class Truck {
     }
   }
 
-  get kmh(): number { return Math.abs(this.speed) * 3.6; }
+  /** Puts the rig at a position, straight, stopped. */
+  place(x: number, z: number, heading: number): void {
+    Object.assign(this, { x, z, heading, trailerHeading: heading, speed: 0, steer: 0, yawRate: 0, reverse: false });
+    this.snapshot();
+  }
 
-  /** Heading of the cab in world space. */
-  get worldHeading(): number { return this.road.frame(this.t).heading - this.yaw; }
+  get kmh(): number { return Math.abs(this.speed) * 3.6; }
 
   get gearLabel(): string {
     if (this.reverse) return 'R';
@@ -184,7 +183,6 @@ export class Truck {
     return String(this.gear + 1);
   }
 
-  /** Mass of the whole rig, kg. */
   mass(tonnes: number): number { return TRACTOR_MASS + TRAILER_MASS + tonnes * 1000; }
 
   // ---------------------------------------------------------------- driver controls
@@ -214,91 +212,57 @@ export class Truck {
 
   toggleIndicator(which: 'left' | 'right' | 'hazard'): void {
     this.indicator = this.indicator === which ? null : which;
-    this.indicatorHeading = this.worldHeading;
+    this.indicatorHeading = this.heading;
     this.indicatorTurned = false;
     this.blink = 0;
   }
 
   get blinkOn(): boolean { return this.indicator !== null && this.blink % 0.76 < 0.4; }
 
-  // ---------------------------------------------------------------- interpolation
+  // ---------------------------------------------------------------- geometry
 
   snapshot(): void {
-    Object.assign(this.prev, { t: this.t, l: this.l, yaw: this.yaw, trailerHeading: this.trailerHeading, wheelSpin: this.wheelSpin, steer: this.steer, ground: this.groundBlend });
-  }
-
-  /** Moves the truck onto another road, keeping its world position and heading. */
-  attach(road: Road, t: number, l: number): void {
-    const heading = this.worldHeading;
-    this.road = road;
-    this.t = t;
-    this.l = l;
-    this.yaw = wrapAngle(road.frame(t).heading - heading);
-    this.snapshot();
-  }
-
-  resetToLane(): void {
-    if (this.road === HIGHWAY) this.l = laneCentre(2);
-    else this.l = 1.75;
-    this.yaw = 0;
-    this.speed = 0;
-    this.yawRate = 0;
-    this.trailerHeading = this.road.frame(this.t).heading;
-    this.snapshot();
+    Object.assign(this.prev, { x: this.x, z: this.z, heading: this.heading, trailerHeading: this.trailerHeading, wheelSpin: this.wheelSpin, steer: this.steer, kerb: this.kerb });
   }
 
   private blended(alpha: number) {
     const p = this.prev, a = alpha;
     return {
-      t: p.t + (this.t - p.t) * a,
-      l: p.l + (this.l - p.l) * a,
-      yaw: p.yaw + wrapAngle(this.yaw - p.yaw) * a,
+      x: p.x + (this.x - p.x) * a,
+      z: p.z + (this.z - p.z) * a,
+      heading: p.heading + wrapAngle(this.heading - p.heading) * a,
       trailerHeading: p.trailerHeading + wrapAngle(this.trailerHeading - p.trailerHeading) * a,
       wheelSpin: p.wheelSpin + (this.wheelSpin - p.wheelSpin) * a,
       steer: p.steer + (this.steer - p.steer) * a,
-      ground: p.ground + (this.groundBlend - p.ground) * a,
+      kerb: p.kerb + (this.kerb - p.kerb) * a,
     };
   }
 
-  /** World position and heading of the cab, interpolated `alpha` of the way into the current step. */
-  pose(alpha = 1): { x: number; y: number; z: number; heading: number; t: number; trailerHeading: number } {
+  /** World pose interpolated `alpha` of the way into the current simulation step. */
+  pose(alpha = 1): { x: number; y: number; z: number; heading: number; trailerHeading: number } {
     const b = this.blended(alpha);
-    const w = this.road.toWorld(b.t, b.l);
-    let y = w.y;
-    if (b.ground > 0) {
-      const g = groundHeightOn(this.road, b.t, b.l) + (valueNoise(b.t * 0.25, b.l * 0.25) - 0.5) * 0.1;
-      y += (Math.max(g, w.y - 1.2) - w.y) * b.ground;
-    }
-    return { x: w.x, y, z: w.z, heading: w.heading - b.yaw, t: b.t, trailerHeading: b.trailerHeading };
-  }
-
-  /** World position of the trailer's rear doors. */
-  trailerRear(): { x: number; z: number } {
-    const { x, z, heading } = this.pose();
-    const hx = x + Math.sin(heading) * 2.2, hz = z + Math.cos(heading) * 2.2;
-    return { x: hx + Math.sin(this.trailerHeading) * 13.45, z: hz + Math.cos(this.trailerHeading) * 13.45 };
+    return { x: b.x, y: b.kerb * CURB_HEIGHT, z: b.z, heading: b.heading, trailerHeading: b.trailerHeading };
   }
 
   /**
-   * Points along the rig's centreline, from the front bumper back to the trailer doors, in the
-   * coordinates of `road`. Traffic uses these to see the whole rig even when it is jack-knifed,
-   * turning at a junction or stopped across lanes.
+   * Circles of radius 1.3 m along the rig's centreline, from the front bumper back to the trailer
+   * doors, used for collisions with buildings and traffic.
    */
-  bodyPoints(road: Road = this.road, guess = this.t): Array<{ t: number; l: number }> {
-    const { x, z, heading } = this.pose();
-    const world: Array<[number, number]> = [];
-    for (const s of [3.0, 1.0, -1.0]) world.push([x - Math.sin(heading) * s, z - Math.cos(heading) * s]);
-    const hx = x + Math.sin(heading) * 2.2, hz = z + Math.cos(heading) * 2.2;
-    for (let d = 0.5; d <= 13.8; d += 2.2) world.push([hx + Math.sin(this.trailerHeading) * d, hz + Math.cos(this.trailerHeading) * d]);
-    if (road === this.road) {
-      const f = road.frame(this.t);
-      return world.map(([px, pz]) => {
-        const along = (px - x) * f.rightZ - (pz - z) * f.rightX;
-        const across = (px - x) * f.rightX + (pz - z) * f.rightZ;
-        return { t: this.t + along, l: this.l + across };
-      });
-    }
-    return world.map(([px, pz]) => road.project(px, pz, guess));
+  bodyCircles(): Array<{ x: number; z: number }> {
+    const out: Array<{ x: number; z: number }> = [];
+    const fx = -Math.sin(this.heading), fz = -Math.cos(this.heading);
+    for (const s of [2.1, 0.3, -1.4]) out.push({ x: this.x + fx * s, z: this.z + fz * s });
+    const hx = this.x - fx * HITCH, hz = this.z - fz * HITCH;
+    const tx = Math.sin(this.trailerHeading), tz = Math.cos(this.trailerHeading);
+    for (let d = 0.8; d <= TRAILER_BOX - 1; d += 2.1) out.push({ x: hx + tx * d, z: hz + tz * d });
+    out.push({ x: hx + tx * (TRAILER_BOX - 1.1), z: hz + tz * (TRAILER_BOX - 1.1) });
+    return out;
+  }
+
+  /** Moves the whole rig sideways (collision response). */
+  shove(dx: number, dz: number): void {
+    this.x += dx;
+    this.z += dz;
   }
 
   // ---------------------------------------------------------------- simulation
@@ -309,10 +273,9 @@ export class Truck {
     const mass = this.mass(ctx.tonnes);
     const v = this.speed;
 
-    // Pedals ease in and out, like a smooth driver on a heavy vehicle.
+    // Pedals ease in and out, like a smooth driver on a heavy vehicle. In reverse, S drives back and W brakes.
     const wantGas = input.throttle && this.fuel > 0 ? 1 : 0;
     const wantBrake = input.brake ? 1 : 0;
-    // In reverse, S drives backwards and W brakes.
     const gasPedal = this.reverse ? wantBrake : wantGas;
     const brakePedal = this.reverse ? (input.throttle ? 1 : 0) : wantBrake;
     this.throttle += (gasPedal - this.throttle) * (1 - Math.exp(-dt * (gasPedal ? 2.2 : 4)));
@@ -325,7 +288,7 @@ export class Truck {
     if (this.air < 4.5 && !this.springBrakes) { this.springBrakes = true; ctx.onWarning('Low air pressure: spring brakes applied'); }
     if (this.air > 6 && this.springBrakes) this.springBrakes = false;
 
-    // Engage reverse by holding S at a standstill; W at a standstill selects drive again.
+    // Reverse: hold S at a standstill. W at a standstill selects drive again.
     if (!this.reverse && input.brake && Math.abs(v) < 0.2) {
       this.reverseHold += dt;
       if (this.reverseHold > 0.6) { this.reverse = true; this.throttle = 0; }
@@ -352,43 +315,35 @@ export class Truck {
       drive = Math.min(drive, ctx.grip * 0.7 * GRAVITY * mass * 0.45);
       if (this.reverse) drive = -drive * 0.6;
     }
-    const grade = this.road.grade(this.t) * Math.cos(this.yaw);
-    const push = (drive - mass * GRAVITY * grade) / mass;
 
     // Everything that resists motion.
-    const limits = ctx.limits(this.road, this.t, this.l);
-    const grass = !limits.paved;
     let resist = 0.0065 * GRAVITY * mass + 0.5 * 1.2 * 0.62 * 9.5 * v * v;
-    if (grass) resist += 0.06 * GRAVITY * mass + 300 * v * v;
     resist += this.brakeLevel * mass * 7.2 * ctx.grip * (this.air < 5.5 ? 0.6 : 1);
     if (this.parkingBrake || this.springBrakes) resist += mass * 4.5;
     if (this.engineBrake && !this.reverse && !shifting && this.throttle < 0.05 && Math.abs(v) > 1.5) {
-      resist += (2600 * ratio * FINAL_DRIVE * clamp(engineRpm / 1900, 0.3, 1)) / WHEEL_RADIUS * 0.55;
+      resist += ((2600 * ratio * FINAL_DRIVE * clamp(engineRpm / 1900, 0.3, 1)) / WHEEL_RADIUS) * 0.55;
     }
-    let next = v + push * dt;
+    let next = v + (drive / mass) * dt;
     const r = (resist / mass) * dt;
     if (Math.abs(next) <= r) next = 0;
     else next -= Math.sign(next) * r;
     this.speed = next;
 
-    // Engine speed for the gauge and sound.
     this.rpm += (engineRpm - this.rpm) * (1 - Math.exp(-dt * 8));
-    if (this.fuel > 0) this.fuel = Math.max(0, this.fuel - dt * (0.012 + this.throttle * (engineRpm / 1500) * 0.07 * (mass / 25000)));
+    if (this.fuel > 0) this.fuel = Math.max(0, this.fuel - dt * (0.008 + this.throttle * (engineRpm / 1500) * 0.05 * (mass / 25000)));
 
     // Steering: the wheel turns at a steady rate and self-centres; lock reduces with speed.
     const steerInput = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-    const steerRate = steerInput ? 1.7 : 2.6;
+    const steerRate = steerInput ? 1.5 : 2.4;
     this.steer += clamp(steerInput - this.steer, -steerRate * dt, steerRate * dt);
-    const lock = 0.62 / (1 + Math.abs(this.speed) * 0.11);
-    const targetYawRate = (this.speed * Math.tan(this.steer * lock)) / WHEELBASE + ctx.drift;
-    this.yawRate += (targetYawRate - this.yawRate) * (1 - Math.exp(-dt * 5));
+    const lock = 0.68 / (1 + Math.abs(this.speed) * 0.09);
+    // Positive steer turns right, which lowers the heading.
+    const target = -(this.speed * Math.tan(this.steer * lock)) / WHEELBASE;
+    this.yawRate += (target - this.yawRate) * (1 - Math.exp(-dt * 6));
     let yawRate = this.yawRate;
-
-    // Tyre grip: past the limit the rig understeers and scrubs off speed.
-    const turnRate = this.road.curvature(this.t) * this.speed * Math.cos(this.yaw) - yawRate;
-    const lateralG = Math.abs(turnRate * this.speed);
-    const limit = GRIP_LIMIT * ctx.grip * (grass ? 0.6 : 1);
-    this.sliding = lateralG > limit && Math.abs(this.speed) > 8;
+    const lateralG = Math.abs(yawRate * this.speed);
+    const limit = GRIP_LIMIT * ctx.grip;
+    this.sliding = lateralG > limit && Math.abs(this.speed) > 6;
     if (this.sliding) {
       const excess = lateralG / limit;
       yawRate /= excess;
@@ -396,58 +351,29 @@ export class Truck {
       ctx.onSlide();
     }
 
-    // Move along the road.
-    this.yaw += yawRate * dt;
-    const headingBefore = this.road.frame(this.t).heading;
-    this.t += this.speed * Math.cos(this.yaw) * dt;
-    this.l += this.speed * Math.sin(this.yaw) * dt;
-    // Holding a straight line while the road bends changes the angle relative to the road.
-    this.yaw = wrapAngle(this.yaw + wrapAngle(this.road.frame(this.t).heading - headingBefore));
-
-    // Median barrier and verges.
-    const after = ctx.limits(this.road, this.t, this.l);
-    if (after.barrier && Math.abs(this.l) < BARRIER_CLEARANCE) {
-      const side = Math.sign(this.prev.l) || 1;
-      const lateral = this.speed * Math.sin(this.yaw);
-      const impact = Math.abs(lateral);
-      this.l = side * BARRIER_CLEARANCE;
-      if (Math.sign(lateral) === -side) this.yaw = Truck.glance(this.yaw);
-      this.speed *= 1 - Math.min(0.35, 0.03 + impact * 0.04);
-      ctx.onHit(impact * 1.6, 'Scraped the barrier');
-    }
-    if (this.l > after.max || this.l < after.min) {
-      const lateral = this.speed * Math.sin(this.yaw);
-      this.l = clamp(this.l, after.min, after.max);
-      if ((this.l >= after.max && lateral > 0) || (this.l <= after.min && lateral < 0)) this.yaw = Truck.glance(this.yaw);
-      this.speed *= 1 - Math.min(0.3, Math.abs(lateral) * 0.04);
-      ctx.onHit(Math.abs(lateral) * 0.8, 'Too close to the trees');
-    }
-    this.paved = after.paved;
-    this.groundBlend += ((this.paved ? 0 : 1) - this.groundBlend) * (1 - Math.exp(-dt * 4));
+    this.heading = wrapAngle(this.heading + yawRate * dt);
+    this.x += -Math.sin(this.heading) * this.speed * dt;
+    this.z += -Math.cos(this.heading) * this.speed * dt;
+    const onKerb = ctx.raised(this.x, this.z) ? 1 : 0;
+    this.kerb += (onKerb - this.kerb) * (1 - Math.exp(-dt * 10));
 
     // Trailer kinematics: stable going forward, unstable in reverse (it jack-knifes if neglected).
-    const cabHeading = this.road.frame(this.t).heading - this.yaw;
-    const articulation = wrapAngle(cabHeading - this.trailerHeading);
+    const articulation = wrapAngle(this.heading - this.trailerHeading);
     this.trailerHeading = wrapAngle(this.trailerHeading + (this.speed / TRAILER_LENGTH) * Math.sin(articulation) * dt);
-    const after2 = wrapAngle(cabHeading - this.trailerHeading);
-    if (Math.abs(after2) > 1.45) {
-      this.trailerHeading = wrapAngle(cabHeading - Math.sign(after2) * 1.45);
-      if (Math.abs(this.speed) > 0.5) ctx.onHit(4 + Math.abs(this.speed), 'Jack-knifed!');
+    const after = wrapAngle(this.heading - this.trailerHeading);
+    if (Math.abs(after) > 1.45) {
+      this.trailerHeading = wrapAngle(this.heading - Math.sign(after) * 1.45);
+      if (Math.abs(this.speed) > 0.5) ctx.onWarning('Jack-knifed! Pull forward to straighten up');
       this.speed *= 0.3;
     }
 
     // Indicators cancel themselves once a turn is complete.
     this.blink += dt;
     if (this.indicator === 'left' || this.indicator === 'right') {
-      if (Math.abs(wrapAngle(cabHeading - this.indicatorHeading)) > 0.5) this.indicatorTurned = true;
+      if (Math.abs(wrapAngle(this.heading - this.indicatorHeading)) > 0.6) this.indicatorTurned = true;
       if (this.indicatorTurned && Math.abs(this.steer) < 0.08 && Math.abs(this.yawRate) < 0.04) this.indicator = null;
     }
     this.wheelSpin += (this.speed * dt) / WHEEL_RADIUS;
-  }
-
-  /** Deflects the heading off a wall or barrier: the sideways part of the motion is mostly absorbed. */
-  private static glance(yaw: number): number {
-    return Math.atan2(-Math.sin(yaw) * 0.2, Math.cos(yaw));
   }
 
   private autoShift(v: number): void {
@@ -459,7 +385,6 @@ export class Truck {
     if (v < 0.5) { if (this.gear > 1) this.gear = 1; return; }
     if (rpm > up && this.gear < GEAR_RATIOS.length - 1) {
       let g = this.gear + 1;
-      // Skip gears when lightly loaded, as an automated gearbox does.
       while (g < GEAR_RATIOS.length - 1 && rpmIn(g + 1) > 1150 && this.throttle < 0.7) g++;
       this.beginShift(g);
     } else if (rpm < down && this.gear > 0) {
@@ -473,26 +398,28 @@ export class Truck {
 
   sync(alpha: number, night: number): void {
     const b = this.blended(alpha);
-    const { x, y, z, heading } = this.pose(alpha);
-    const grade = this.road.grade(b.t);
-    const roll = clamp(-this.yawRate * Math.abs(this.speed) * 0.006, -0.05, 0.05);
-    const pitch = Math.atan(grade * Math.cos(b.yaw)) + clamp(-this.brakeLevel * Math.sign(this.speed) * 0.012 + this.throttle * 0.006, -0.02, 0.02);
-    this.cab.position.set(x, y, z);
-    this.cab.rotation.set(pitch, heading, roll);
-    this.trailer.position.set(x + Math.sin(heading) * 2.2, y, z + Math.cos(heading) * 2.2);
-    this.trailer.rotation.set(Math.atan(this.road.grade(b.t - 8) * Math.cos(b.yaw)), b.trailerHeading, roll * 0.8);
+    const y = b.kerb * CURB_HEIGHT;
+    const roll = clamp(this.yawRate * Math.abs(this.speed) * 0.006, -0.05, 0.05);
+    const pitch = clamp(-this.brakeLevel * Math.sign(this.speed) * 0.012 + this.throttle * 0.006, -0.02, 0.02);
+    this.cab.position.set(b.x, y, b.z);
+    this.cab.rotation.set(pitch, b.heading, roll);
+    this.trailer.position.set(b.x + Math.sin(b.heading) * HITCH, y, b.z + Math.cos(b.heading) * HITCH);
+    this.trailer.rotation.set(0, b.trailerHeading, roll * 0.8);
     for (const w of this.wheels) w.rotation.x = -b.wheelSpin;
-    for (const w of this.steered) w.rotation.y = -b.steer * 0.55;
+    for (const w of this.steered) w.rotation.y = -b.steer * 0.6;
 
     const braking = (this.brakeLevel > 0.15 && Math.abs(this.speed) > 0.2) || this.parkingBrake;
     for (const m of this.brakeLights) m.emissiveIntensity = braking ? 7 : this.lights ? 2.2 : 0.4;
     const on = this.blinkOn;
-    const left = on && (this.indicator === 'left' || this.indicator === 'hazard');
-    const right = on && (this.indicator === 'right' || this.indicator === 'hazard');
-    this.indicatorMats.left.emissiveIntensity = left ? 6 : 0.02;
-    this.indicatorMats.right.emissiveIntensity = right ? 6 : 0.02;
+    this.indicatorMats.left.emissiveIntensity = on && (this.indicator === 'left' || this.indicator === 'hazard') ? 6 : 0.02;
+    this.indicatorMats.right.emissiveIntensity = on && (this.indicator === 'right' || this.indicator === 'hazard') ? 6 : 0.02;
     this.reverseMat.emissiveIntensity = this.reverse ? 5 : 0;
     this.headLens.emissiveIntensity = this.lights ? 9 : 0.3 + night;
+    const op = (s: THREE.Sprite, v: number) => { (s.material as THREE.SpriteMaterial).opacity = v; };
+    for (const g of this.glows.head) op(g, this.lights ? 0.35 + night * 0.6 : 0);
+    for (const g of this.glows.tail) op(g, braking ? 0.5 + night * 0.4 : this.lights ? 0.15 + night * 0.4 : 0);
+    for (const g of this.glows.left) op(g, on && (this.indicator === 'left' || this.indicator === 'hazard') ? 0.55 + night * 0.4 : 0);
+    for (const g of this.glows.right) op(g, on && (this.indicator === 'right' || this.indicator === 'hazard') ? 0.55 + night * 0.4 : 0);
     for (const beam of this.beams) {
       beam.intensity = this.lights === 0 ? 0 : this.lights === 1 ? 90 : 210;
       beam.distance = this.lights === 2 ? 260 : 140;
@@ -502,6 +429,11 @@ export class Truck {
   }
 
   paintTrailer(cargo: string | null): void {
-    paintTrailerSide(this.sideTex, 'LONG HAUL', cargo ? `Now carrying: ${cargo}` : 'Freight since 1998', '#00693e');
+    paintLogistmateSide(this.sideTex, cargo);
+    this.doorTex.paint((ctx, w, h) => {
+      ctx.fillStyle = '#f6f6f3';
+      ctx.fillRect(0, 0, w, h);
+      drawLogistmateWordmark(ctx, 16, h * 0.7, 60);
+    });
   }
 }

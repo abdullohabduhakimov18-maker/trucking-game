@@ -12,11 +12,11 @@ declare module 'three' {
   export class BufferGeometry extends Base {} export class BufferAttribute extends Base {} export class Float32BufferAttribute extends BufferAttribute {}
   export class BoxGeometry extends BufferGeometry {} export class CylinderGeometry extends BufferGeometry {} export class LatheGeometry extends BufferGeometry {}
   export class ConeGeometry extends BufferGeometry {} export class PlaneGeometry extends BufferGeometry {} export class CircleGeometry extends BufferGeometry {}
-  export class IcosahedronGeometry extends BufferGeometry {} export class ExtrudeGeometry extends BufferGeometry {} export class Shape extends Base {}
+  export class IcosahedronGeometry extends BufferGeometry {} export class SphereGeometry extends BufferGeometry {} export class ExtrudeGeometry extends BufferGeometry {} export class Shape extends Base {}
   export class Material extends Base {} export class MeshLambertMaterial extends Material {} export class MeshPhongMaterial extends Material {} export class MeshBasicMaterial extends Material {}
   export class MeshStandardMaterial extends Material {} export class MeshPhysicalMaterial extends MeshStandardMaterial {} export class SpriteMaterial extends Material {} export class PointsMaterial extends Material {} export class LineBasicMaterial extends Material {}
   export const MathUtils: any;
-  export const SRGBColorSpace: any, PCFSoftShadowMap: any, RepeatWrapping: any, ClampToEdgeWrapping: any, DoubleSide: any, ACESFilmicToneMapping: any, HalfFloatType: any;
+  export const SRGBColorSpace: any, PCFSoftShadowMap: any, RepeatWrapping: any, ClampToEdgeWrapping: any, DoubleSide: any, ACESFilmicToneMapping: any, HalfFloatType: any, AdditiveBlending: any;
 }
 declare module 'three/addons/objects/Sky.js' { import { Mesh } from 'three'; export class Sky extends Mesh {} }
 declare module 'three/addons/utils/BufferGeometryUtils.js' { import { BufferGeometry } from 'three'; export function mergeGeometries(g: BufferGeometry[], groups?: boolean): BufferGeometry | null; }
