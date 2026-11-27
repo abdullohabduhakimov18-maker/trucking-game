@@ -1,6 +1,6 @@
 import type { Career, Upgrade } from '../core/career';
 import { PLACE_INFO, type Job, type JobOffer } from '../core/jobs';
-import { clamp, formatClock, formatKm, formatMoney } from '../core/math';
+import { clamp, formatClock, formatMiles, formatMoney, formatPounds } from '../core/math';
 import { KEY_HELP } from './input';
 
 type Child = Node | string;
@@ -105,7 +105,7 @@ export class Hud {
     this.status.append(this.statusClock, this.statusPlace, this.statusWeather);
 
     const dash = el('div', 'dash',
-      el('div', 'spd', this.speed, el('span', '', 'km/h')),
+      el('div', 'spd', this.speed, el('span', '', 'mph')),
       this.limit,
       el('div', 'gear', this.gear, this.gearMode),
       el('div', 'gauges',
@@ -139,7 +139,7 @@ export class Hud {
     this.introLayer.append(
       el('div', 'introbrand', wordmark('lg'), el('div', 'presents', 'presents')),
       el('h1', 'introtitle', 'Long Haul'),
-      el('p', 'introsub', 'City streets · country roads · the Chimgan mountains · the frozen Charvak lake'),
+      el('p', 'introsub', 'Denver streets · Colorado highways · the Rocky Mountains · frozen Lake Dillon'),
       this.introCaption,
       el('div', 'introactions', this.introStart, el('span', 'small', 'or press Enter')),
     );
@@ -172,10 +172,10 @@ export class Hud {
       const info = PLACE_INFO[o.depot.place];
       const card = el('button', `sign offer${locked ? ' locked' : ''}`,
         el('span', 'k', locked ? `Level ${o.level}` : String(i + 1)),
-        el('div', 'tier', `${o.depot.place} · ${info?.blurb ?? ''}`),
+        el('div', 'tier', `${o.depot.place === 'City' ? 'Denver' : o.depot.place} · ${info?.blurb ?? ''}`),
         el('div', 'd', o.depot.name),
-        row(`${o.cargo.name} · ${o.cargo.tonnes} t`, TRAILER_NAMES[o.cargo.trailer] ?? ''),
-        row('Distance', `about ${formatKm(o.metres)} km`),
+        row(`${o.cargo.name} · ${formatPounds(o.cargo.tonnes)}`, TRAILER_NAMES[o.cargo.trailer] ?? ''),
+        row('Distance', `about ${formatMiles(o.metres)}`),
         row('Deliver within', `${formatClock(o.deadline / 60)} h`),
         row('Pays', formatMoney(o.pay)));
       card.disabled = locked;
@@ -292,8 +292,8 @@ export class Hud {
     if (job) {
       const remaining = job.deadline - job.elapsed;
       this.jobDest.textContent = job.depot.name;
-      this.jobKm.textContent = metresLeft >= 1000 ? `${formatKm(metresLeft)} km` : `${Math.round(metresLeft / 10) * 10} m`;
-      this.jobCargo.textContent = `${job.cargo.name} · ${job.cargo.tonnes} t · bay ${job.bay}`;
+      this.jobKm.textContent = formatMiles(metresLeft);
+      this.jobCargo.textContent = `${job.cargo.name} · ${formatPounds(job.cargo.tonnes)} · bay ${job.bay}`;
       this.jobClock.textContent = remaining >= 0 ? `${formatClock(remaining / 60)} h left` : `Late ${formatClock(-remaining / 60)} h`;
       this.jobClock.classList.toggle('late', remaining < 0);
     }

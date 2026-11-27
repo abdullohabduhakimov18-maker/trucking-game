@@ -165,13 +165,13 @@ export class Navigator {
       return { arrow: 'straight', text: `Continue on ${road.name} to ${target.name}`, distance: toEnd, remaining: toEnd, route };
     }
     const via = ENDS[roadId][want > 0 ? 1 : 0];
-    if (via === 'CITY') return { arrow: 'straight', text: `Continue into the city, then follow the GPS towards ${target.place}`, distance: toEnd, remaining: toEnd + rest + 600, route };
+    if (via === 'CITY') return { arrow: 'straight', text: `Continue into the city, then follow the GPS towards ${target.place === 'City' ? 'Denver' : target.place}`, distance: toEnd, remaining: toEnd + rest + 600, route };
     const [nextId, nextDir] = path[k + 1];
     const next = this.road(nextId);
     const endHeading = road.at(want > 0 ? road.length : 0).heading + (want > 0 ? 0 : Math.PI);
     const nextHeading = next.at(nextDir > 0 ? 0 : next.length).heading + (nextDir > 0 ? 0 : Math.PI);
     const turn = wrapAngle(nextHeading - endHeading);
-    const name = nextId === 'north' ? 'the city' : nextId === 'bostanliq' ? 'Bostanliq' : nextId === 'chimgan' ? 'Chimgan' : next.name;
+    const name = nextId === 'north' ? 'the city' : nextId === 'bostanliq' ? 'Fort Lupton' : nextId === 'chimgan' ? 'Loveland Pass' : next.name;
     if (Math.abs(turn) < 0.35) return { arrow: 'straight', text: `Continue towards ${name}`, distance: toEnd, remaining: toEnd + rest, route };
     const side = turn > 0 ? 'left' : 'right';
     return { arrow: side, text: `At the junction, turn ${side} towards ${name}`, distance: toEnd, remaining: toEnd + rest, route };

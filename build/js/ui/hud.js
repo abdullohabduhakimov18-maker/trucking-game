@@ -1,5 +1,5 @@
 import { PLACE_INFO } from '../core/jobs.js';
-import { clamp, formatClock, formatKm, formatMoney } from '../core/math.js';
+import { clamp, formatClock, formatMiles, formatMoney, formatPounds } from '../core/math.js';
 import { KEY_HELP } from './input.js';
 function el(tag, className = '', ...children) {
     const node = document.createElement(tag);
@@ -76,7 +76,7 @@ export class Hud {
         this.jobSign.append(el('div', 'to', this.jobDest, this.jobKm), el('div', 'sub', this.jobCargo, this.jobClock));
         this.gps.append(this.gpsArrow, el('div', 'body', this.gpsText, this.gpsDist));
         this.status.append(this.statusClock, this.statusPlace, this.statusWeather);
-        const dash = el('div', 'dash', el('div', 'spd', this.speed, el('span', '', 'km/h')), this.limit, el('div', 'gear', this.gear, this.gearMode), el('div', 'gauges', el('span', '', 'RPM'), this.rpm.root, el('span', '', 'Fuel'), this.fuel.root, el('span', '', 'Air'), this.air.root, el('span', '', 'Damage'), this.damage.root), el('div', 'icons', this.icons.left, this.icons.park, this.icons.eb, this.icons.lights, this.icons.right));
+        const dash = el('div', 'dash', el('div', 'spd', this.speed, el('span', '', 'mph')), this.limit, el('div', 'gear', this.gear, this.gearMode), el('div', 'gauges', el('span', '', 'RPM'), this.rpm.root, el('span', '', 'Fuel'), this.fuel.root, el('span', '', 'Air'), this.air.root, el('span', '', 'Damage'), this.damage.root), el('div', 'icons', this.icons.left, this.icons.park, this.icons.eb, this.icons.lights, this.icons.right));
         const help = el('div', 'help', 'Press ', kbd('F1'), ' for controls');
         this.helpCard = el('div', 'overlay hidden', el('div', 'sign res keycard', el('h2', '', 'Controls'), ...KEY_HELP.map(([k, v]) => el('div', 'row', el('span', '', v), el('b', '', k))), el('p', 'small', 'Press F1 or Esc to close')));
         const touchBtn = (label, side) => el('div', `tb ${side}`, label);
@@ -87,7 +87,7 @@ export class Hud {
         const resume = el('button', 'btn', 'Resume');
         resume.addEventListener('click', onResume);
         this.pauseLayer = el('div', 'overlay hidden', el('div', 'sign res centred', el('h2', '', 'Paused'), el('p', '', 'The road will wait.'), resume));
-        this.introLayer.append(el('div', 'introbrand', wordmark('lg'), el('div', 'presents', 'presents')), el('h1', 'introtitle', 'Long Haul'), el('p', 'introsub', 'City streets · country roads · the Chimgan mountains · the frozen Charvak lake'), this.introCaption, el('div', 'introactions', this.introStart, el('span', 'small', 'or press Enter')));
+        this.introLayer.append(el('div', 'introbrand', wordmark('lg'), el('div', 'presents', 'presents')), el('h1', 'introtitle', 'Long Haul'), el('p', 'introsub', 'Denver streets · Colorado highways · the Rocky Mountains · frozen Lake Dillon'), this.introCaption, el('div', 'introactions', this.introStart, el('span', 'small', 'or press Enter')));
         root.append(...this.mirrors, this.jobSign, this.gps, this.cash, this.status, this.toastEl, this.promptEl, dash, this.minimap, help, touchLayer, this.menu, this.result, this.pauseLayer, this.helpCard, this.introLayer);
     }
     // ---------------------------------------------------------------- intro
@@ -107,7 +107,7 @@ export class Hud {
             const locked = o.level > lvl;
             const row = (label, value) => el('div', 'row', el('span', '', label), el('b', '', value));
             const info = PLACE_INFO[o.depot.place];
-            const card = el('button', `sign offer${locked ? ' locked' : ''}`, el('span', 'k', locked ? `Level ${o.level}` : String(i + 1)), el('div', 'tier', `${o.depot.place} · ${info?.blurb ?? ''}`), el('div', 'd', o.depot.name), row(`${o.cargo.name} · ${o.cargo.tonnes} t`, TRAILER_NAMES[o.cargo.trailer] ?? ''), row('Distance', `about ${formatKm(o.metres)} km`), row('Deliver within', `${formatClock(o.deadline / 60)} h`), row('Pays', formatMoney(o.pay)));
+            const card = el('button', `sign offer${locked ? ' locked' : ''}`, el('span', 'k', locked ? `Level ${o.level}` : String(i + 1)), el('div', 'tier', `${o.depot.place === 'City' ? 'Denver' : o.depot.place} · ${info?.blurb ?? ''}`), el('div', 'd', o.depot.name), row(`${o.cargo.name} · ${formatPounds(o.cargo.tonnes)}`, TRAILER_NAMES[o.cargo.trailer] ?? ''), row('Distance', `about ${formatMiles(o.metres)}`), row('Deliver within', `${formatClock(o.deadline / 60)} h`), row('Pays', formatMoney(o.pay)));
             card.disabled = locked;
             if (!locked)
                 card.addEventListener('click', () => handlers.pick(i));
@@ -207,8 +207,8 @@ export class Hud {
         if (job) {
             const remaining = job.deadline - job.elapsed;
             this.jobDest.textContent = job.depot.name;
-            this.jobKm.textContent = metresLeft >= 1000 ? `${formatKm(metresLeft)} km` : `${Math.round(metresLeft / 10) * 10} m`;
-            this.jobCargo.textContent = `${job.cargo.name} · ${job.cargo.tonnes} t · bay ${job.bay}`;
+            this.jobKm.textContent = formatMiles(metresLeft);
+            this.jobCargo.textContent = `${job.cargo.name} · ${formatPounds(job.cargo.tonnes)} · bay ${job.bay}`;
             this.jobClock.textContent = remaining >= 0 ? `${formatClock(remaining / 60)} h left` : `Late ${formatClock(-remaining / 60)} h`;
             this.jobClock.classList.toggle('late', remaining < 0);
         }

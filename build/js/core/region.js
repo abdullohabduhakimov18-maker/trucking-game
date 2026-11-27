@@ -4,8 +4,8 @@ import { seededRandom } from './noise.js';
 import { fbm, ridged, smoothstep } from './noise.js';
 /**
  * The countryside around the city: two-lane roads from the city's edges to the town of
- * Chirchiq, the village of Bostanliq, up into the Chimgan mountains and across the frozen
- * Charvak lake, with a depot at the end of each. Provides terrain height, grip, speed limits
+ * Commerce City, the village of Fort Lupton, up into the Loveland mountains and across the frozen
+ * Lake Dillon lake, with a depot at the end of each. Provides terrain height, grip, speed limits
  * and nearest-road queries for everything outside the city grid.
  */
 export const LAKE = { x: -3500, z: -2200, radius: 800, level: 18 };
@@ -13,7 +13,7 @@ const MOUNTAIN = { x: 3300, z: -5700, radius: 3200, height: 650 };
 export const ROAD_LANE = 4.0;
 export const ROAD_HALF_WIDTH = ROAD_LANE + 1.2; // lane plus shoulder each side of the centreline
 const SAMPLE = 4;
-/** Raw landscape: rolling farmland, the Chimgan massif, and a plateau around the lake. */
+/** Raw landscape: rolling farmland, the Loveland massif, and a plateau around the lake. */
 export function natural(x, z) {
     const fromCity = Math.max(Math.abs(x), Math.abs(z)) - CITY_HALF;
     const amp = smoothstep(0, 1500, fromCity) * 35;
@@ -110,12 +110,12 @@ export class RegionalRoad {
             heading: this.hs[i] + Math.atan2(Math.sin(this.hs[i + 1] - this.hs[i]), Math.cos(this.hs[i + 1] - this.hs[i])) * a,
         };
     }
-    /** Truck speed limit, km/h. */
+    /** Truck speed limit, mph. */
     limit(t) {
         const s = this.section(t);
         if (!s)
-            return 70;
-        return s.kind === 'ice' ? 30 : s.kind === 'mountain' ? 40 : 40;
+            return 55;
+        return s.kind === 'ice' ? 20 : 35;
     }
     /** Index of the distance `t` along the road closest to the length where the section with `kind` starts. */
     findSection(kind) { return this.sections.find((s) => s.kind === kind); }
@@ -132,15 +132,15 @@ export class Region {
         /** Where roads meet outside the city (a T-junction). */
         this.junction = { x: 0, z: -2000, y: 0 };
         this.buckets = new Map();
-        const east = new RegionalRoad('chirchiq', 'Chirchiq Road', [
+        const east = new RegionalRoad('chirchiq', 'Highway 85', [
             [lineAt(8), 0], [700, 0], [1300, 120], [2000, -150], [2700, -300], [3100, -300], [3400, -300], [3700, -300], [3800, -300], [3895, -300],
         ]);
-        const north = new RegionalRoad('north', 'Northern Highway', [[0, lineAt(0)], [0, -700], [150, -1300], [40, -1800], [0, -2000]]);
-        const village = new RegionalRoad('bostanliq', 'Bostanliq Road', [[0, -2000], [-200, -2500], [-300, -3000], [-300, -3200], [-300, -3400], [-300, -3505]]);
-        const mountain = new RegionalRoad('chimgan', 'Chimgan Pass', [
+        const north = new RegionalRoad('north', 'I-25 North', [[0, lineAt(0)], [0, -700], [150, -1300], [40, -1800], [0, -2000]]);
+        const village = new RegionalRoad('bostanliq', 'County Road 14', [[0, -2000], [-200, -2500], [-300, -3000], [-300, -3200], [-300, -3400], [-300, -3505]]);
+        const mountain = new RegionalRoad('chimgan', 'US-6 Loveland Pass', [
             [0, -2000], [400, -2200], [900, -2600], [1300, -3300], [1100, -3800], [1600, -4200], [2200, -4300], [2500, -4800], [2500, -5000], [2500, -5205],
         ]);
-        const lake = new RegionalRoad('charvak', 'Charvak Ice Road', [
+        const lake = new RegionalRoad('charvak', 'Lake Dillon Ice Road', [
             [lineAt(0), 0], [-700, 0], [-1400, -250], [-2200, -900], [-2850, -1550], [-3500, -2200], [-4150, -2850], [-4500, -2960], [-4500, -3060], [-4500, -3155],
         ]);
         this.roads.push(east, north, village, mountain, lake);
@@ -155,15 +155,15 @@ export class Region {
             return [from, to];
         };
         const town = along(east, (x) => x > 3100 && x < 3720);
-        east.sections.push({ from: town[0], to: town[1], kind: 'town', name: 'Chirchiq' });
+        east.sections.push({ from: town[0], to: town[1], kind: 'town', name: 'Commerce City' });
         const vil = along(village, (_, z) => z < -3000 && z > -3420);
-        village.sections.push({ from: vil[0], to: vil[1], kind: 'village', name: 'Bostanliq' });
+        village.sections.push({ from: vil[0], to: vil[1], kind: 'village', name: 'Fort Lupton' });
         const pass = along(mountain, (x, z) => Math.hypot(x - MOUNTAIN.x, z - MOUNTAIN.z) < 3100);
-        mountain.sections.push({ from: pass[0], to: pass[1], kind: 'mountain', name: 'Chimgan Pass' });
+        mountain.sections.push({ from: pass[0], to: pass[1], kind: 'mountain', name: 'US-6 Loveland Pass' });
         const ice = along(lake, (x, z) => Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.radius - 15);
-        lake.sections.push({ from: ice[0], to: ice[1], kind: 'ice', name: 'Charvak ice road' });
-        this.settlements.push({ name: 'Chirchiq', kind: 'town', road: east, from: town[0], to: town[1] });
-        this.settlements.push({ name: 'Bostanliq', kind: 'village', road: village, from: vil[0], to: vil[1] });
+        lake.sections.push({ from: ice[0], to: ice[1], kind: 'ice', name: 'Lake Dillon ice road' });
+        this.settlements.push({ name: 'Commerce City', kind: 'town', road: east, from: town[0], to: town[1] });
+        this.settlements.push({ name: 'Fort Lupton', kind: 'village', road: village, from: vil[0], to: vil[1] });
         // Elevations: the city is at 0; the junction and destinations sit on the smoothed landscape.
         this.junction.y = Math.round(natural(0, -2000) * 0.5);
         const endY = (r) => Math.round(natural(r.xs[r.xs.length - 1], r.zs[r.zs.length - 1]));
@@ -175,7 +175,7 @@ export class Region {
         // A depot at the end of each road.
         const end = (r) => r.at(r.length);
         const e = end(east), v = end(village), m = end(mountain), l = end(lake);
-        this.depots.push(makeDepot('chirchiq', 'Chirchiq Logistics Park', 'Chirchiq', { x0: e.x, z0: e.z - 55, x1: e.x + 110, z1: e.z + 55 }, 'west', e.y), makeDepot('bostanliq', 'Bostanliq Farm Co-op', 'Bostanliq', { x0: v.x - 55, z0: v.z - 100, x1: v.x + 55, z1: v.z }, 'south', v.y), makeDepot('chimgan', 'Chimgan Ski Base Stores', 'Chimgan', { x0: m.x - 55, z0: m.z - 100, x1: m.x + 55, z1: m.z }, 'south', m.y), makeDepot('charvak', 'Charvak Fishery', 'Charvak Lake', { x0: l.x - 55, z0: l.z - 100, x1: l.x + 55, z1: l.z }, 'south', l.y));
+        this.depots.push(makeDepot('chirchiq', 'Commerce City Logistics Park', 'Commerce City', { x0: e.x, z0: e.z - 55, x1: e.x + 110, z1: e.z + 55 }, 'west', e.y), makeDepot('bostanliq', 'Fort Lupton Farm Co-op', 'Fort Lupton', { x0: v.x - 55, z0: v.z - 100, x1: v.x + 55, z1: v.z }, 'south', v.y), makeDepot('chimgan', 'Loveland Ski Area Stores', 'Loveland Pass', { x0: m.x - 55, z0: m.z - 100, x1: m.x + 55, z1: m.z }, 'south', m.y), makeDepot('charvak', 'Lake Dillon Marina', 'Lake Dillon', { x0: l.x - 55, z0: l.z - 100, x1: l.x + 55, z1: l.z }, 'south', l.y));
         this.buildSettlements();
         for (const d of this.depots) {
             this.addSolid(d.house);
@@ -215,7 +215,7 @@ export class Region {
                     out.add(r);
         return [...out];
     }
-    /** Shops and flats line Chirchiq's main street; houses with gardens line Bostanliq's lane. */
+    /** Shops and flats line Commerce City's main street; houses with gardens line Fort Lupton's lane. */
     buildSettlements() {
         const r = seededRandom(31);
         for (const st of this.settlements) {
@@ -335,9 +335,9 @@ export class Region {
         const s = this.snow(x, z, y);
         return 1 - s * (winterTyres ? 0.15 : 0.45);
     }
-    /** Truck speed limit, km/h, at a point on (or near) a country road. */
+    /** Truck speed limit, mph, at a point on (or near) a country road. */
     limit(x, z) {
         const n = this.nearest(x, z, 40);
-        return n ? n.road.limit(n.t) : 70;
+        return n ? n.road.limit(n.t) : 55;
     }
 }

@@ -42,7 +42,7 @@ export class RoadTraffic {
             if (this.cars.some((o) => o !== car && o.road === road && o.dir === dir && Math.abs(o.t - t) < 40))
                 continue;
             Object.assign(car, { road, t, dir, keen: car.heavy ? rand(0.85, 0.95) : rand(0.9, 1.1) });
-            car.speed = (road.limit(t) / 3.6) * car.keen * (car.heavy ? 1 : 1.25);
+            car.speed = (road.limit(t) * 0.44704) * car.keen * (car.heavy ? 1 : 1.25);
             this.pose(car);
             car.px = car.x;
             car.py = car.y;
@@ -69,7 +69,7 @@ export class RoadTraffic {
             car.lastSpeed = car.speed;
             const road = car.road;
             // Cars drive a little faster than the truck limit; heavy vehicles keep to it.
-            let target = (road.limit(car.t) / 3.6) * car.keen * (car.heavy ? 1 : 1.25);
+            let target = (road.limit(car.t) * 0.44704) * car.keen * (car.heavy ? 1 : 1.25);
             // Leader: another vehicle in this lane, or the rig anywhere across our lane.
             let gap = Infinity, leader = target;
             for (const o of this.cars) {

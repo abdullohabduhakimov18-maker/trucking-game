@@ -8,7 +8,7 @@ import { rigInBay, type Depot } from './core/depot';
 import { Environment } from './core/environment';
 import { setMaxAnisotropy } from './core/gfx';
 import { PLACE_INFO, acceptOffer, makeOffers, settle, type Job, type JobOffer } from './core/jobs';
-import { formatClock, formatMoney, wrapAngle } from './core/math';
+import { MPH_PER_KMH, formatClock, formatMiles, formatMoney, formatPounds, wrapAngle } from './core/math';
 import { Navigator, type Guidance } from './core/navigator';
 import { smoothstep } from './core/noise';
 import { LAKE, ROAD_LANE, Region } from './core/region';
@@ -33,7 +33,7 @@ enum CameraMode { Chase, Cab, High }
 
 const STEP = 1 / SIM_HZ;
 const TRUCK_RADIUS = 1.3;
-const YARD_LIMIT = 10;
+const YARD_LIMIT = 5;
 
 /** A side mirror: a camera on the cab, rendered small and shown flipped like a real mirror. */
 interface Mirror { camera: THREE.PerspectiveCamera; target: THREE.WebGLRenderTarget; scene: THREE.Scene; side: -1 | 1 }
@@ -197,16 +197,16 @@ export class Game {
     const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
     const g = (x: number, z: number) => this.region.ground(x, z);
     const hub = this.city.hub, s = hub.start;
-    const town = this.region.depots.find((d) => d.place === 'Chirchiq')!;
-    const ski = this.region.depots.find((d) => d.place === 'Chimgan')!;
-    const fish = this.region.depots.find((d) => d.place === 'Charvak Lake')!;
+    const town = this.region.depots.find((d) => d.place === 'Commerce City')!;
+    const ski = this.region.depots.find((d) => d.place === 'Loveland Pass')!;
+    const fish = this.region.depots.find((d) => d.place === 'Lake Dillon')!;
     const centre = (d: Depot) => ({ x: (d.lot.x0 + d.lot.x1) / 2, z: (d.lot.z0 + d.lot.z1) / 2 });
     const tc = centre(town), kc = centre(ski), fc = centre(fish);
     this.shots = [
-      { from: v(-900, 380, 900), to: v(-300, 170, 420), lookFrom: v(0, 0, 0), lookTo: v(s.x, 0, s.z), seconds: 6, caption: 'A city of eight by eight blocks, traffic lights and rush hour' },
-      { from: v(900, 120, 120), to: v(tc.x - 500, g(tc.x - 500, tc.z) + 90, tc.z + 160), lookFrom: v(1800, 0, -150), lookTo: v(tc.x, g(tc.x, tc.z), tc.z), seconds: 6, caption: 'Country roads east to the industrial town of Chirchiq' },
-      { from: v(LAKE.x + 900, LAKE.level + 140, LAKE.z + 700), to: v(LAKE.x + 300, LAKE.level + 60, LAKE.z + 250), lookFrom: v(LAKE.x, LAKE.level, LAKE.z), lookTo: v(fc.x, LAKE.level, fc.z), seconds: 6, caption: 'Across the frozen Charvak lake on the ice road' },
-      { from: v(kc.x - 1600, g(kc.x - 1600, kc.z + 1400) + 420, kc.z + 1400), to: v(kc.x - 500, g(kc.x - 500, kc.z + 400) + 160, kc.z + 400), lookFrom: v(3300, 500, -5700), lookTo: v(kc.x, g(kc.x, kc.z), kc.z), seconds: 6.5, caption: 'Up the snowy Chimgan pass, where every gram of grip counts' },
+      { from: v(-900, 380, 900), to: v(-300, 170, 420), lookFrom: v(0, 0, 0), lookTo: v(s.x, 0, s.z), seconds: 6, caption: 'Downtown Denver: sixty-four blocks, traffic lights and rush hour' },
+      { from: v(900, 120, 120), to: v(tc.x - 500, g(tc.x - 500, tc.z) + 90, tc.z + 160), lookFrom: v(1800, 0, -150), lookTo: v(tc.x, g(tc.x, tc.z), tc.z), seconds: 6, caption: 'Highway 85 out to the rail yards of Commerce City' },
+      { from: v(LAKE.x + 900, LAKE.level + 140, LAKE.z + 700), to: v(LAKE.x + 300, LAKE.level + 60, LAKE.z + 250), lookFrom: v(LAKE.x, LAKE.level, LAKE.z), lookTo: v(fc.x, LAKE.level, fc.z), seconds: 6, caption: 'Across frozen Lake Dillon on the ice road' },
+      { from: v(kc.x - 1600, g(kc.x - 1600, kc.z + 1400) + 420, kc.z + 1400), to: v(kc.x - 500, g(kc.x - 500, kc.z + 400) + 160, kc.z + 400), lookFrom: v(3300, 500, -5700), lookTo: v(kc.x, g(kc.x, kc.z), kc.z), seconds: 6.5, caption: 'Over the Rockies on Loveland Pass, where every pound of grip counts' },
       { from: v(s.x + 90, 60, s.z + 120), to: v(s.x + 22, 9, s.z + 26), lookFrom: v(s.x, 0, s.z), lookTo: v(s.x, 2.5, s.z - 6), seconds: 5.5, caption: 'Your rig is waiting at the logistmate.uz hub' },
     ];
     this.state = 'intro';
@@ -275,7 +275,7 @@ export class Game {
     this.state = 'driving';
     this.guide = null;
     this.audio.unlock();
-    this.hud.toast(`${offer.cargo.name} (${offer.cargo.tonnes} t) to ${offer.depot.name}, bay ${offer.bay}`, 4);
+    this.hud.toast(`${offer.cargo.name} (${formatPounds(offer.cargo.tonnes)}) to ${offer.depot.name}, bay ${offer.bay}`, 4);
     const info = PLACE_INFO[offer.depot.place];
     if (offer.depot.place !== 'City' && info) setTimeout(() => this.hud.toast(info.blurb, 3), 4200);
   }
@@ -293,7 +293,7 @@ export class Game {
     this.career.save();
     const rows: Array<[string, string]> = [
       ['Delivered to', `${job.depot.name}, bay ${job.bay}`],
-      ['Cargo', `${job.cargo.name}, ${job.cargo.tonnes} t`],
+      ['Cargo', `${job.cargo.name}, ${formatPounds(job.cargo.tonnes)}`],
       ['Time taken', `${formatClock(job.elapsed / 60)} of ${formatClock(job.deadline / 60)} h`],
       ['Job pay', formatMoney(job.pay)],
       [`Cargo damage (${Math.round(this.truck.damage)}%)`, formatMoney(-s.damageCut)],
@@ -544,7 +544,7 @@ export class Game {
     else if (worst > 0.4 && this.hitCooldown <= 0) { this.hud.toast('Scraping the wall: back up and swing wider', 1.6); this.hitCooldown = 1.6; }
   }
 
-  /** Speed limit for the truck here, km/h. */
+  /** Speed limit for the truck here, mph. */
   private limit(x: number, z: number): number {
     if (this.depotAt(x, z)) return YARD_LIMIT;
     if (this.inCity(x, z, 20)) return CITY_LIMIT;
@@ -610,8 +610,9 @@ export class Game {
 
     // Speeding (police radar outside town, cameras in the city).
     const limit = this.limit(tr.x, tr.z);
-    this.speedingTime = tr.kmh > limit + 6 ? this.speedingTime + dt : 0;
-    if (this.speedingTime > 3) this.fine('speed', `Speeding: ${Math.round(tr.kmh)} in a ${limit} zone`, 120, 30);
+    const mph = tr.kmh * MPH_PER_KMH;
+    this.speedingTime = mph > limit + 4 ? this.speedingTime + dt : 0;
+    if (this.speedingTime > 3) this.fine('speed', `Speeding: ${Math.round(mph)} mph in a ${limit} zone`, 150, 30);
   }
 
   /**
@@ -664,7 +665,7 @@ export class Game {
     const showMirrors = this.mirrorsOn && (this.state === 'driving' || this.state === 'paused');
     this.hud.setMirrors(showMirrors);
     this.hud.update({
-      kmh: tr.kmh, limit: this.limit(tr.x, tr.z), gear: tr.gearLabel, automatic: tr.automatic, rpm: tr.rpm,
+      kmh: tr.kmh * MPH_PER_KMH, limit: this.limit(tr.x, tr.z), gear: tr.gearLabel, automatic: tr.automatic, rpm: tr.rpm,
       fuel: tr.fuel, air: tr.air, damage: tr.damage, money: this.career.data.money,
       indicatorLeft: tr.blinkOn && (tr.indicator === 'left' || tr.indicator === 'hazard'),
       indicatorRight: tr.blinkOn && (tr.indicator === 'right' || tr.indicator === 'hazard'),
@@ -672,7 +673,7 @@ export class Game {
     }, job, g?.remaining ?? 0);
     if (g) {
       const d = g.distance;
-      this.hud.setGps(g.arrow, g.text, d < 5 ? '' : d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d / 10) * 10} m`);
+      this.hud.setGps(g.arrow, g.text, d < 5 ? '' : formatMiles(d));
     }
     const snowy = !this.inCity(tr.x, tr.z, 200) && this.region.snow(tr.x, tr.z, tr.y) > 0.5;
     const weather = this.env.rain > 0.4 ? (snowy ? 'Snow' : 'Rain') : this.env.cloud > 0.5 ? 'Overcast' : this.env.darkness > 0.5 ? 'Clear night' : snowy ? 'Frosty' : 'Clear';
@@ -702,7 +703,7 @@ export class Game {
       }
     } else {
       if (this.region.onIce(tr.x, tr.z)) {
-        if (tr.kmh > 33) return say('Ice road: 30 km/h, no sudden braking or steering');
+        if (tr.kmh * MPH_PER_KMH > 22) return say('Ice road: 20 mph, no sudden braking or steering');
       } else if (!this.career.data.winterTyres && this.region.snow(tr.x, tr.z, tr.y) > 0.5 && tr.kmh > 25) {
         return say('Snow on the road: take it slowly (winter tyres are in the garage)');
       }

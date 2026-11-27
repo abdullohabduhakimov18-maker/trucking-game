@@ -20,7 +20,7 @@ export interface Bay {
 export interface Depot {
   id: string;
   name: string;
-  /** Where it is, for the job board: "City", "Chirchiq", ... */
+  /** Where it is, for the job board: "City", "Commerce City", ... */
   place: string;
   lot: Rect;
   house: Rect;

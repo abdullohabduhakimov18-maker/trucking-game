@@ -12,31 +12,31 @@ const CARGO: Record<string, Cargo[]> = {
     { name: 'Groceries', tonnes: 12, trailer: 'reefer' }, { name: 'Frozen food', tonnes: 14, trailer: 'reefer' },
     { name: 'Clothing', tonnes: 8, trailer: 'container' }, { name: 'Building pipes', tonnes: 16, trailer: 'flatbed-pipes' },
   ],
-  Chirchiq: [
+  'Commerce City': [
     { name: 'Steel coils', tonnes: 22, trailer: 'flatbed-steel' }, { name: 'Industrial chemicals', tonnes: 18, trailer: 'tanker' },
     { name: 'Machine parts', tonnes: 12, trailer: 'container' }, { name: 'Water pipes', tonnes: 15, trailer: 'flatbed-pipes' },
   ],
-  Bostanliq: [
-    { name: 'Animal feed', tonnes: 18, trailer: 'box' }, { name: 'Fertiliser', tonnes: 20, trailer: 'box' },
-    { name: 'Diesel', tonnes: 19, trailer: 'tanker' }, { name: 'Fruit crates', tonnes: 11, trailer: 'reefer' },
+  'Fort Lupton': [
+    { name: 'Animal feed', tonnes: 18, trailer: 'box' }, { name: 'Fertilizer', tonnes: 20, trailer: 'box' },
+    { name: 'Diesel', tonnes: 19, trailer: 'tanker' }, { name: 'Sweet corn', tonnes: 11, trailer: 'reefer' },
   ],
-  Chimgan: [
-    { name: 'Hotel food supplies', tonnes: 10, trailer: 'reefer' }, { name: 'Heating oil', tonnes: 17, trailer: 'tanker' },
+  'Loveland Pass': [
+    { name: 'Lodge food supplies', tonnes: 10, trailer: 'reefer' }, { name: 'Heating oil', tonnes: 17, trailer: 'tanker' },
     { name: 'Ski equipment', tonnes: 6, trailer: 'box' }, { name: 'Timber for chalets', tonnes: 20, trailer: 'flatbed-timber' },
   ],
-  'Charvak Lake': [
-    { name: 'Ice boxes and salt', tonnes: 14, trailer: 'box' }, { name: 'Generator fuel', tonnes: 16, trailer: 'tanker' },
-    { name: 'Fishing nets', tonnes: 5, trailer: 'box' }, { name: 'Frozen goods', tonnes: 12, trailer: 'reefer' },
+  'Lake Dillon': [
+    { name: 'Ice-fishing gear', tonnes: 14, trailer: 'box' }, { name: 'Generator fuel', tonnes: 16, trailer: 'tanker' },
+    { name: 'Road salt', tonnes: 5, trailer: 'box' }, { name: 'Frozen goods', tonnes: 12, trailer: 'reefer' },
   ],
 };
 
 /** Career level needed to take work to each place, and how hard the drive is. */
 export const PLACE_INFO: Record<string, { level: number; bonus: number; blurb: string }> = {
   City: { level: 1, bonus: 0, blurb: 'City streets, lights and traffic' },
-  Chirchiq: { level: 1, bonus: 250, blurb: 'Country road to the industrial town' },
-  Bostanliq: { level: 2, bonus: 350, blurb: 'North to the farming village' },
-  'Charvak Lake': { level: 3, bonus: 700, blurb: 'Across the frozen lake on the ice road' },
-  Chimgan: { level: 4, bonus: 800, blurb: 'Steep mountain pass, snow on the road' },
+  'Commerce City': { level: 1, bonus: 250, blurb: 'Highway 85 to the refinery and rail yards' },
+  'Fort Lupton': { level: 2, bonus: 350, blurb: 'Up I-25 to the farm town' },
+  'Lake Dillon': { level: 3, bonus: 700, blurb: 'Across frozen Lake Dillon on the ice road' },
+  'Loveland Pass': { level: 4, bonus: 800, blurb: 'Steep Rocky Mountain pass, snow on the road' },
 };
 
 export interface JobOffer {

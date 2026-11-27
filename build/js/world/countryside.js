@@ -131,7 +131,7 @@ function textSign(lines, fill, ink, w = 512, h = 256) {
 }
 /**
  * Everything outside the city: country roads with their markings and furniture, the frozen lake
- * and its ice road, Chirchiq and Bostanliq, the regional depots, and woodland that follows the truck.
+ * and its ice road, Commerce City and Fort Lupton, the regional depots, and woodland that follows the truck.
  */
 export class Countryside {
     constructor(scene, region, nightMaterials) {
@@ -193,7 +193,7 @@ export class Countryside {
                 const rx = Math.cos(p.heading), rz = -Math.sin(p.heading);
                 const at = { x: p.x + rx * (W + 1.5), y: p.y, z: p.z + rz * (W + 1.5) };
                 furniture.cylinder(0.05, 0.05, 2.6, MAT.galvanised, { x: at.x, y: at.y + 1.3, z: at.z }, 8);
-                const face = new THREE.Mesh(new THREE.CircleGeometry(0.5, 24), speedSignMaterial(road.limit(sec.from + 5)));
+                const face = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 1.0), speedSignMaterial(road.limit(sec.from + 5)));
                 face.position.set(at.x, at.y + 2.75, at.z);
                 face.rotation.y = p.heading;
                 face.translateZ(0.06);
@@ -204,10 +204,10 @@ export class Countryside {
         }
         // Direction signs: at each city exit, and at the junction north of the city.
         const byId = (id) => region.roads.find((r) => r.id === id);
-        this.placeSign(['Chirchiq →', `${(byId('chirchiq').length / 1000).toFixed(1)} km`], 'green', '', byId('chirchiq'), 60, W + 3, 4.2, 2.1);
-        this.placeSign(['Bostanliq · Chimgan', 'Northern Highway ↑'], 'green', '', byId('north'), 60, W + 3, 4.2, 2.1);
-        this.placeSign(['Charvak Lake', 'Ice road ahead'], 'green', '', byId('charvak'), 60, W + 3, 4.2, 2.1);
-        this.placeSign(['← Bostanliq', 'Chimgan →'], 'green', '', byId('north'), byId('north').length - 120, W + 3, 4.2, 2.1);
+        this.placeSign(['Commerce City →', `${(byId('chirchiq').length / 1609.344).toFixed(1)} mi`], 'green', '', byId('chirchiq'), 60, W + 3, 4.2, 2.1);
+        this.placeSign(['I-25 North ↑', 'Fort Lupton · Loveland Pass'], 'green', '', byId('north'), 60, W + 3, 4.2, 2.1);
+        this.placeSign(['Lake Dillon', 'Ice road ahead'], 'green', '', byId('charvak'), 60, W + 3, 4.2, 2.1);
+        this.placeSign(['← Fort Lupton', 'Loveland Pass →'], 'green', '', byId('north'), byId('north').length - 120, W + 3, 4.2, 2.1);
         this.group.add(furniture.build(true, false));
         // The frozen lake.
         const lake = new THREE.Mesh(new THREE.CircleGeometry(LAKE.radius + 6, 96).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({

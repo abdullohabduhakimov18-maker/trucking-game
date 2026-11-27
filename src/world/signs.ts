@@ -3,18 +3,21 @@ import { FONT, PaintedTexture } from '../core/gfx';
 
 const cache = new Map<number, THREE.Material>();
 
-/** A round speed-limit sign face (red ring, black number). */
-export function speedSignMaterial(kmh: number): THREE.Material {
-  let m = cache.get(kmh);
+/** A US (MUTCD R2-1) speed-limit sign face: white, black border, SPEED LIMIT over the number. */
+export function speedSignMaterial(mph: number): THREE.Material {
+  let m = cache.get(mph);
   if (!m) {
-    const tex = new PaintedTexture(128, 128, (ctx, w, h) => {
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(w / 2, h / 2, 62, 0, 7); ctx.fill();
-      ctx.strokeStyle = '#d7141a'; ctx.lineWidth = 14; ctx.beginPath(); ctx.arc(w / 2, h / 2, 54, 0, 7); ctx.stroke();
-      ctx.fillStyle = '#111'; ctx.font = FONT(900, kmh >= 100 ? 44 : 54); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(String(kmh), w / 2, h / 2 + 3);
+    const tex = new PaintedTexture(192, 240, (ctx, w, h) => {
+      ctx.fillStyle = '#fbfbf8';
+      ctx.beginPath(); ctx.roundRect(2, 2, w - 4, h - 4, 14); ctx.fill();
+      ctx.strokeStyle = '#111'; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.roundRect(10, 10, w - 20, h - 20, 10); ctx.stroke();
+      ctx.fillStyle = '#111'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = FONT(800, 34); ctx.fillText('SPEED', w / 2, 52); ctx.fillText('LIMIT', w / 2, 90);
+      ctx.font = FONT(800, 96); ctx.fillText(String(mph), w / 2, 168);
     }).texture;
-    m = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.5, roughness: 0.5, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.15 });
-    cache.set(kmh, m);
+    m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.12, side: THREE.DoubleSide });
+    cache.set(mph, m);
   }
   return m;
 }

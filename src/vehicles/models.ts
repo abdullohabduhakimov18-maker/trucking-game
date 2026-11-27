@@ -73,7 +73,7 @@ export function tractorBody(color: number): PartBuilder {
   for (const x of [-0.45, -0.15, 0.15, 0.45]) b.cylinder(0.07, 0.07, 0.06, MAT.headLight, { x, y: 4.48, z: -2.5, rx: Math.PI / 2 }, 12);
   // Badge and number plate.
   b.cylinder(0.12, 0.12, 0.03, MAT.chrome, { y: 2.38, z: -3.08, rx: Math.PI / 2 }, 20);
-  b.add(new THREE.PlaneGeometry(0.52, 0.114), plateMaterial('01A777LM'), { y: 0.84, z: -3.24, ry: Math.PI });
+  b.add(new THREE.PlaneGeometry(0.31, 0.155), plateMaterial('LGM-777'), { y: 0.84, z: -3.24, ry: Math.PI });
   // Catwalk plate behind the cab.
   b.box(1.4, 0.04, 0.6, MAT.aluminium, { y: 1.4, z: 0.95 });
   return b;
@@ -165,19 +165,18 @@ export function paintLogistmateSide(tex: PaintedTexture, cargo: string | null): 
   });
 }
 
-/** A Uzbek-style number plate. */
+/** A Colorado number plate: white over a green mountain band, "COLORADO" across the top. */
 export function plateMaterial(text: string): THREE.MeshStandardMaterial {
-  const tex = new PaintedTexture(256, 56, (ctx, w, h) => {
-    ctx.fillStyle = '#f7f7f2'; ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = '#111'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, w - 4, h - 4);
-    ctx.fillStyle = '#111'; ctx.fillRect(48, 4, 2, h - 8);
-    ctx.font = FONT(800, 30); ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-    ctx.fillText(text.slice(0, 2), 26, h / 2 + 1);
-    ctx.fillText(text.slice(2), 150, h / 2 + 1);
-    ctx.fillStyle = '#1eb53a'; ctx.fillRect(w - 34, 10, 22, 6);
-    ctx.fillStyle = '#0099b5'; ctx.fillRect(w - 34, 16, 22, 6);
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(w - 34, 22, 22, 6);
-    ctx.font = FONT(800, 12); ctx.fillStyle = '#0a4fa0'; ctx.fillText('UZ', w - 23, 40);
+  const tex = new PaintedTexture(256, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#f4f6f2'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#1f6b3a';
+    ctx.beginPath(); ctx.moveTo(0, 30);
+    for (let x = 0; x <= w; x += 16) ctx.lineTo(x, 30 - (Math.sin(x * 0.07) * 0.5 + 0.5) * 16 - (x % 48 === 0 ? 6 : 0));
+    ctx.lineTo(w, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = FONT(800, 18); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('COLORADO', w / 2, 13);
+    ctx.fillStyle = '#1f6b3a'; ctx.font = FONT(800, 62); ctx.fillText(text, w / 2, 80);
+    ctx.strokeStyle = '#1f6b3a'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, w - 4, h - 4);
   });
   return new THREE.MeshStandardMaterial({ map: tex.texture, roughness: 0.4, metalness: 0.2 });
 }
@@ -211,7 +210,7 @@ export function trailerChassis(): PartBuilder {
   }
   b.box(2.4, 0.14, 0.14, standard(0xd0a000, 0.5, 0.3), { y: 0.62, z: R - 0.05 }); // underride bar
   b.box(2.2, 0.12, 0.08, MAT.chassis, { y: 0.98, z: R + 0.03 }); // light bar
-  b.add(new THREE.PlaneGeometry(0.52, 0.114), plateMaterial('01A777LM'), { y: 0.8, z: R + 0.09 });
+  b.add(new THREE.PlaneGeometry(0.31, 0.155), plateMaterial('LGM-777'), { y: 0.8, z: R + 0.09 });
   return b;
 }
 
@@ -256,7 +255,7 @@ export interface VehicleLights { brake: THREE.MeshStandardMaterial; head: THREE.
 export interface TrafficModel { mesh: THREE.Group; length: number; heavy: boolean; lights: VehicleLights }
 
 const PLATE_LETTERS = 'ABCDEFGHKLMNPSTXYZ';
-const randomPlate = () => `${String(1 + Math.floor(Math.random() * 95)).padStart(2, '0')}${PLATE_LETTERS[Math.floor(Math.random() * PLATE_LETTERS.length)]}${100 + Math.floor(Math.random() * 899)}${PLATE_LETTERS[Math.floor(Math.random() * 18)]}${PLATE_LETTERS[Math.floor(Math.random() * 18)]}`;
+const randomPlate = () => { const L = () => PLATE_LETTERS[Math.floor(Math.random() * PLATE_LETTERS.length)]; return `${L()}${L()}${L()}-${100 + Math.floor(Math.random() * 899)}`; };
 
 /** Adds halos at given positions and returns them. */
 function halos(group: THREE.Group, color: number, size: number, points: Array<[number, number, number]>): THREE.Sprite[] {
@@ -300,8 +299,8 @@ export function buildCar(kind: CarKind = pick(['sedan', 'sedan', 'hatch', 'suv',
   b.box(p.width - 0.08, 0.18, 0.14, MAT.plastic, { y: 0.4, z: -f + 0.06 }, 0.06);
   b.box(p.width - 0.08, 0.18, 0.14, MAT.plastic, { y: 0.4, z: -back - 0.06 }, 0.06);
   const plate = plateMaterial(randomPlate());
-  b.add(new THREE.PlaneGeometry(0.52, 0.114), plate, { y: 0.42, z: -f - 0.02, ry: Math.PI });
-  b.add(new THREE.PlaneGeometry(0.52, 0.114), plate, { y: 0.62, z: -back + 0.0 - 0.13 });
+  b.add(new THREE.PlaneGeometry(0.31, 0.155), plate, { y: 0.42, z: -f - 0.02, ry: Math.PI });
+  b.add(new THREE.PlaneGeometry(0.31, 0.155), plate, { y: 0.62, z: -back + 0.0 - 0.13 });
   b.box(p.width - 0.3, 0.12, f - back - 0.4, MAT.chassis, { y: 0.25, z: -(f + back) / 2 });
   const mesh = b.build();
   const hx = p.width / 2 - 0.32;

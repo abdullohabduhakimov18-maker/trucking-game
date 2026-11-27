@@ -31,7 +31,7 @@ class Patch {
 }
 
 /**
- * The landscape beyond the city: farmland, the snowy Chimgan massif, the lake basin. A world-space
+ * The landscape beyond the city: farmland, the snowy Rocky Mountain massif, the lake basin. A world-space
  * heightfield recentred on the truck, rebuilt over several frames and swapped in when ready.
  */
 export class Terrain {

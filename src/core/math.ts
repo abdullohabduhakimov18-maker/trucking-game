@@ -20,7 +20,17 @@ export function wrapAngle(a: number): number {
   return a;
 }
 
-export const formatKm = (metres: number): string => (metres / 1000).toFixed(metres < 10_000 ? 1 : 0);
+/** US road distance: feet up to a tenth of a mile, then miles. */
+export function formatMiles(metres: number): string {
+  const miles = metres / 1609.344;
+  if (miles < 0.1) return `${Math.max(50, Math.round((metres * 3.28084) / 50) * 50)} ft`;
+  return `${miles.toFixed(miles < 10 ? 1 : 0)} mi`;
+}
+
+/** Cargo weight in pounds, from metric tonnes. */
+export const formatPounds = (tonnes: number): string => `${(Math.round((tonnes * 2204.62) / 100) * 100).toLocaleString('en-US')} lb`;
+
+export const MPH_PER_KMH = 1 / 1.609344;
 
 export function formatClock(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
