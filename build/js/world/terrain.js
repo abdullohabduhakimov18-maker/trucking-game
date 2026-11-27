@@ -8,7 +8,24 @@ const CELLS = 240;
 const STEP = SIZE / CELLS;
 const VERTS = (CELLS + 1) ** 2;
 const ROWS_PER_FRAME = 6;
-const FAR_LEVEL = -2;
+const FAR_LEVEL = -6;
+/** A flat ring in the XZ plane, facing up. */
+function ringGeometry(inner, outer, segments) {
+    const pos = [], idx = [];
+    for (let s = 0; s <= segments; s++) {
+        const a = (s / segments) * Math.PI * 2, c = Math.cos(a), n = Math.sin(a);
+        pos.push(c * inner, 0, n * inner, c * outer, 0, n * outer);
+        if (s < segments) {
+            const k = s * 2;
+            idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+        }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+}
 class Patch {
     constructor(material, index) {
         this.pos = new Float32Array(VERTS * 3);
@@ -60,12 +77,13 @@ export class Terrain {
         const index = new THREE.BufferAttribute(new Uint32Array(idx), 1);
         this.patches = [new Patch(material, index), new Patch(material, index)];
         scene.add(this.patches[0].mesh, this.patches[1].mesh);
-        this.far = new THREE.Mesh(new THREE.CircleGeometry(14000, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x5f7346, roughness: 1 }));
-        this.far.position.y = FAR_LEVEL - 0.5;
+        // Beyond the streamed patch: a flat ring of land out to the horizon. It must never cover the
+        // patch itself, where the ground can lie below FAR_LEVEL (the river valley, the lake basin).
+        this.far = new THREE.Mesh(ringGeometry(SIZE * 0.47, 14000, 64), new THREE.MeshStandardMaterial({ color: 0x5f7346, roughness: 1 }));
+        this.far.position.y = FAR_LEVEL - 1;
         scene.add(this.far);
     }
     update(x, z) {
-        this.far.position.set(x, FAR_LEVEL - 0.5, z);
         const moved = Math.hypot(x - this.centre.x, z - this.centre.z);
         if (!this.job && !(moved < 450)) {
             this.centre = { x, z };
@@ -116,6 +134,7 @@ export class Terrain {
         p.mesh.visible = true;
         this.patches[this.active].mesh.visible = false;
         this.active = this.patches.indexOf(p);
+        this.far.position.set(cx, FAR_LEVEL - 1, cz);
     }
     *colourise(p) {
         const n = p.geo.attributes.normal.array;

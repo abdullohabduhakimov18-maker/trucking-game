@@ -181,6 +181,22 @@ export function plateMaterial(text: string): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ map: tex.texture, roughness: 0.4, metalness: 0.2 });
 }
 
+/** Parts that belong only on a box-bodied trailer: corner tape, roof rails, door hinges and locking bars. */
+export function boxRearParts(b: PartBuilder): PartBuilder {
+  const R = TRAILER_REAR_Z;
+  const red = standard(0xd01b1b, 0.35, 0.1), white = standard(0xf3f3f3, 0.35, 0.1);
+  for (const s of [-1, 1]) {
+    for (let y = 1.6, k = 0; y < 4.1; y += 0.5, k++) b.box(0.06, 0.48, 0.012, k % 2 ? red : white, { x: s * 1.24, y: y + 0.25, z: R + 0.015 });
+    b.box(0.06, 0.08, R + 0.2, MAT.aluminium, { x: s * 1.29, y: 4.39, z: R / 2 - 0.1 });
+    for (const y of [1.9, 2.9, 3.9]) b.box(0.12, 0.16, 0.06, MAT.steel, { x: s * 1.23, y, z: R + 0.03 });
+  }
+  for (const x of [-0.95, -0.35, 0.35, 0.95]) {
+    b.cylinder(0.025, 0.025, 2.6, MAT.chrome, { x, y: 2.9, z: R + 0.05 }, 8);
+    b.box(0.08, 0.22, 0.05, MAT.steel, { x, y: 2.5, z: R + 0.06 });
+  }
+  return b;
+}
+
 /** Trailer geometry minus its box body, origin at the kingpin; extends along +Z. */
 export function trailerChassis(): PartBuilder {
   const b = new PartBuilder();
@@ -198,15 +214,6 @@ export function trailerChassis(): PartBuilder {
     for (let z = 0.8; z < R - 0.5; z += 1.9) b.box(0.05, 0.07, 0.05, MAT.amber, { x: s * 1.31, y: 1.47, z }); // side markers
     // Red and white reflective contour tape along the lower edge and up the rear corners.
     for (let z = 0.2, k = 0; z < R - 0.4; z += 0.5, k++) b.box(0.012, 0.06, 0.48, k % 2 ? red : white, { x: s * 1.306, y: 1.6, z: z + 0.25 });
-    for (let y = 1.6, k = 0; y < 4.1; y += 0.5, k++) b.box(0.06, 0.48, 0.012, k % 2 ? red : white, { x: s * 1.24, y: y + 0.25, z: R + 0.015 });
-    // Roof edge rails and rear door hinges.
-    b.box(0.06, 0.08, R + 0.2, MAT.aluminium, { x: s * 1.29, y: 4.39, z: R / 2 - 0.1 });
-    for (const y of [1.9, 2.9, 3.9]) b.box(0.12, 0.16, 0.06, MAT.steel, { x: s * 1.23, y, z: R + 0.03 });
-  }
-  // Locking bars on the rear doors.
-  for (const x of [-0.95, -0.35, 0.35, 0.95]) {
-    b.cylinder(0.025, 0.025, 2.6, MAT.chrome, { x, y: 2.9, z: R + 0.05 }, 8);
-    b.box(0.08, 0.22, 0.05, MAT.steel, { x, y: 2.5, z: R + 0.06 });
   }
   b.box(2.4, 0.14, 0.14, standard(0xd0a000, 0.5, 0.3), { y: 0.62, z: R - 0.05 }); // underride bar
   b.box(2.2, 0.12, 0.08, MAT.chassis, { y: 0.98, z: R + 0.03 }); // light bar

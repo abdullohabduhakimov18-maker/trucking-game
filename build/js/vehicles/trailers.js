@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TRAILER_BOX_LENGTH } from '../core/config.js';
 import { FONT, MAT, PaintedTexture, PartBuilder, standard } from '../core/gfx.js';
 import { pick } from '../core/math.js';
-import { drawLogistmateWordmark, paintLogistmateSide, trailerBodyMaterials } from './models.js';
+import { boxRearParts, drawLogistmateWordmark, paintLogistmateSide, trailerBodyMaterials } from './models.js';
 const L = TRAILER_BOX_LENGTH;
 const MID = L / 2 - 0.2; // centre of the body, metres behind the kingpin
 /** Corrugated steel for containers, with an owner code. */
@@ -28,19 +28,14 @@ function containerTexture(colour) {
 /** The logistmate.uz livery for tanks, as a band around the barrel. */
 function tankBand() {
     return new PaintedTexture(1024, 128, (ctx, w, h) => {
-        ctx.fillStyle = '#eceeef';
-        ctx.fillRect(0, 0, w, h);
+        ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = '#13294b';
-        ctx.fillRect(0, h * 0.82, w, h * 0.18);
+        ctx.fillRect(0, h * 0.86, w, h * 0.1);
         ctx.fillStyle = '#f26b1d';
-        ctx.fillRect(0, h * 0.76, w, h * 0.06);
+        ctx.fillRect(0, h * 0.8, w, h * 0.05);
         ctx.save();
-        ctx.translate(60, 0);
-        drawLogistmateWordmark(ctx, 0, h * 0.62, 70);
-        ctx.restore();
-        ctx.save();
-        ctx.translate(w / 2 + 60, 0);
-        drawLogistmateWordmark(ctx, 0, h * 0.62, 70);
+        ctx.translate(w / 2 - 240, 0);
+        drawLogistmateWordmark(ctx, 0, h * 0.66, 74);
         ctx.restore();
     }).texture;
 }
@@ -68,16 +63,18 @@ export function buildTrailerBody(kind, cargo) {
             b.box(0.6, 0.3, 0.03, MAT.plastic, { x: 0.6, y: 3.85, z: -0.77 });
             add(b.build());
         }
+        add(boxRearParts(new PartBuilder()).build());
         return group;
     }
     if (kind === 'tanker') {
-        const band = tankBand();
-        const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, L - 0.6, 32, 1, false).rotateX(Math.PI / 2), [new THREE.MeshPhysicalMaterial({ map: band, roughness: 0.25, metalness: 0.6, clearcoat: 1 }), MAT.chrome, MAT.chrome]);
+        // Polished stainless barrel; the livery is a decal on each flank.
+        const steel = new THREE.MeshPhysicalMaterial({ color: 0xdfe3e6, roughness: 0.22, metalness: 0.85, clearcoat: 0.6, clearcoatRoughness: 0.2 });
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, L - 0.6, 48, 1, true).rotateX(Math.PI / 2), steel);
         tank.position.set(0, 2.75, MID);
         add(tank);
         const b = new PartBuilder();
         for (const z of [0.1, L - 0.5])
-            b.add(new THREE.SphereGeometry(1.2, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1, 0.3).rotateX(z < 1 ? Math.PI / 2 : -Math.PI / 2), MAT.chrome, { y: 2.75, z });
+            b.add(new THREE.SphereGeometry(1.2, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1, 0.3).rotateX(z < 1 ? -Math.PI / 2 : Math.PI / 2), steel, { y: 2.75, z });
         b.box(0.6, 0.06, L - 1.2, MAT.aluminium, { y: 3.98, z: MID }); // walkway
         for (const z of [2.0, MID, L - 2.4])
             b.cylinder(0.32, 0.32, 0.15, MAT.steel, { y: 3.97, z }, 16); // manholes
@@ -88,7 +85,16 @@ export function buildTrailerBody(kind, cargo) {
         b.box(0.4, 0.3, 0.02, standard(0xf28c1d, 0.5), { x: 0.9, y: 2.0, z: L - 0.15 }); // hazard plate
         for (const z of [1.2, MID, L - 1.6])
             b.box(2.1, 0.4, 0.3, MAT.chassis, { y: 1.55, z }); // cradles
+        for (let z = 0.9; z < L - 0.6; z += (L - 1.5) / 4)
+            b.box(2.46, 0.05, 0.08, MAT.steel, { y: 2.75, z }); // girth bands seen at the sides
         add(b.build());
+        const decal = new THREE.MeshStandardMaterial({ map: tankBand(), transparent: true, roughness: 0.4, metalness: 0.2, polygonOffset: true, polygonOffsetFactor: -2 });
+        for (const sgn of [-1, 1]) {
+            const plane = new THREE.Mesh(new THREE.PlaneGeometry(L - 2.2, (L - 2.2) / 8), decal);
+            plane.position.set(sgn * 1.215, 2.75, MID);
+            plane.rotation.y = sgn > 0 ? Math.PI / 2 : -Math.PI / 2;
+            add(plane);
+        }
         return group;
     }
     if (kind === 'container') {
@@ -107,6 +113,7 @@ export function buildTrailerBody(kind, cargo) {
         for (const x of [-0.9, -0.3, 0.3, 0.9])
             b.cylinder(0.025, 0.025, 2.4, MAT.steel, { x, y: 2.75, z: L - 0.28 }, 6);
         add(b.build());
+        add(boxRearParts(new PartBuilder()).build());
         return group;
     }
     // Flatbeds: deck, headboard, stakes, and the visible load strapped down.

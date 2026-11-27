@@ -88,7 +88,7 @@ export class Hud {
         resume.addEventListener('click', onResume);
         this.pauseLayer = el('div', 'overlay hidden', el('div', 'sign res centred', el('h2', '', 'Paused'), el('p', '', 'The road will wait.'), resume));
         this.introLayer.append(el('div', 'introbrand', wordmark('lg'), el('div', 'presents', 'presents')), el('h1', 'introtitle', 'Long Haul'), el('p', 'introsub', 'Denver streets · Colorado highways · the Rocky Mountains · frozen Lake Dillon'), this.introCaption, el('div', 'introactions', this.introStart, el('span', 'small', 'or press Enter')));
-        root.append(...this.mirrors, this.jobSign, this.gps, this.cash, this.status, this.toastEl, this.promptEl, dash, this.minimap, help, touchLayer, this.menu, this.result, this.pauseLayer, this.helpCard, this.introLayer);
+        root.append(...this.mirrors, el('div', 'topleft', this.jobSign, this.gps), this.cash, this.status, this.toastEl, this.promptEl, dash, this.minimap, help, touchLayer, this.menu, this.result, this.pauseLayer, this.helpCard, this.introLayer);
     }
     // ---------------------------------------------------------------- intro
     onIntroStart(fn) { this.introStart.addEventListener('click', fn); }

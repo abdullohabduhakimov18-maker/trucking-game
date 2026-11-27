@@ -144,7 +144,7 @@ export class Hud {
       el('div', 'introactions', this.introStart, el('span', 'small', 'or press Enter')),
     );
 
-    root.append(...this.mirrors, this.jobSign, this.gps, this.cash, this.status, this.toastEl, this.promptEl,
+    root.append(...this.mirrors, el('div', 'topleft', this.jobSign, this.gps), this.cash, this.status, this.toastEl, this.promptEl,
       dash, this.minimap, help, touchLayer, this.menu, this.result, this.pauseLayer, this.helpCard, this.introLayer);
   }
 
