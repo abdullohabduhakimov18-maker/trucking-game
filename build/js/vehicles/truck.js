@@ -349,7 +349,7 @@ export class Truck {
         const analog = input.steer !== undefined;
         const steerInput = analog ? input.steer : (input.right ? 1 : 0) - (input.left ? 1 : 0);
         // A touch wheel or tilt says exactly where the wheel is: follow it briskly.
-        const steerRate = analog ? 2.6 : steerInput ? 1.5 : 2.4;
+        const steerRate = analog ? 5 : steerInput ? 1.5 : 2.4;
         this.steer += clamp(steerInput - this.steer, -steerRate * dt, steerRate * dt);
         const lock = 0.68 / (1 + Math.abs(this.speed) * 0.09);
         // Positive steer turns right, which lowers the heading.

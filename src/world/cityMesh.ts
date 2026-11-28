@@ -5,7 +5,7 @@ import {
 } from '../core/city';
 import { CURB_HEIGHT, LANE_W, ROAD_HALF, SIDEWALK, STOP_LINE } from '../core/config';
 import {
-  FONT, MAT, PaintedTexture, PartBuilder, emissive, glowTexture, normalMapFromHeight, paintSignPanel, registerWetSurface, signMaterial,
+  FONT, MAT, PaintedTexture, PartBuilder, glowTexture, normalMapFromHeight, paintSignPanel, registerWetSurface, signMaterial,
   standard, tileNoise,
 } from '../core/gfx';
 import { fbm } from '../core/noise';
@@ -214,7 +214,49 @@ function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, cast = false, rece
 
 // ------------------------------------------------------------------ traffic signals
 
-interface Heads { red: THREE.MeshStandardMaterial; amber: THREE.MeshStandardMaterial; green: THREE.MeshStandardMaterial; i: number; j: number; axis: 'ew' | 'ns' }
+interface Heads {
+  red: THREE.MeshStandardMaterial; amber: THREE.MeshStandardMaterial; green: THREE.MeshStandardMaterial;
+  /** Glows in front of the lit lenses: one cloud of points per colour. */
+  glow: { red: number[]; amber: number[]; green: number[] };
+  points?: { red: THREE.Points; amber: THREE.Points; green: THREE.Points };
+  /** Pedestrian heads for people crossing parallel to this axis. */
+  walk: THREE.MeshStandardMaterial; hand: THREE.MeshStandardMaterial;
+  i: number; j: number; axis: 'ew' | 'ns';
+}
+
+/** The pedestrian symbols: an orange raised hand and a white walking person (MUTCD style). */
+function pedTexture(kind: 'hand' | 'walk'): THREE.Texture {
+  return new PaintedTexture(128, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = kind === 'hand' ? '#ff8a1c' : '#f4f7ff';
+    ctx.strokeStyle = ctx.fillStyle; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (kind === 'hand') {
+      // Palm and four fingers, thumb out to the side: drawn as dots, like the LED matrix.
+      const pts: Array<[number, number]> = [];
+      for (let y = 62; y <= 104; y += 7) for (let x = 40; x <= 88; x += 7) pts.push([x, y]);
+      for (const [fx, top] of [[42, 24], [56, 16], [70, 18], [84, 28]] as const) for (let y = top; y < 62; y += 7) pts.push([fx, y]);
+      for (const [x, y] of [[33, 66], [26, 58], [20, 50]] as const) pts.push([x, y]);
+      for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(x, y, 3.1, 0, Math.PI * 2); ctx.fill(); }
+    } else {
+      ctx.beginPath(); ctx.arc(66, 22, 10, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = 12;
+      ctx.beginPath(); ctx.moveTo(64, 38); ctx.lineTo(58, 74); ctx.stroke(); // body
+      ctx.beginPath(); ctx.moveTo(58, 74); ctx.lineTo(44, 92); ctx.lineTo(36, 112); ctx.stroke(); // back leg
+      ctx.beginPath(); ctx.moveTo(58, 74); ctx.lineTo(74, 92); ctx.lineTo(84, 112); ctx.stroke(); // front leg
+      ctx.lineWidth = 9;
+      ctx.beginPath(); ctx.moveTo(62, 44); ctx.lineTo(46, 60); ctx.lineTo(40, 74); ctx.stroke(); // arms
+      ctx.beginPath(); ctx.moveTo(62, 44); ctx.lineTo(78, 58); ctx.lineTo(88, 66); ctx.stroke();
+    }
+  }).texture;
+}
+
+/** Black aluminium backplate with the yellow retroreflective border used across the US. */
+function backplateTexture(): THREE.Texture {
+  return new PaintedTexture(128, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#ffd21a'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#121314'; ctx.fillRect(10, 10, w - 20, h - 20);
+  }).texture;
+}
 
 /**
  * Renders the whole city: streets with markings and crossings, pavements, buildings with
@@ -441,17 +483,35 @@ export class CityMesh {
     const key = `${((i + j) % 2) * 9 + ((i * 3 + j * 5) % 4)}:${axis}`;
     let h = this.heads.get(key);
     if (!h) {
-      h = { red: emissive(0xff2a1a, 0), amber: emissive(0xffa21a, 0), green: emissive(0x22ff88, 0), i, j, axis };
+      // Unlit lenses keep a dark tint of their colour behind the glass; lit ones glow.
+      const lens = (tint: number, glow: number) => new THREE.MeshStandardMaterial({ color: tint, emissive: glow, emissiveIntensity: 0, roughness: 0.15, metalness: 0.1 });
+      const ped = (kind: 'hand' | 'walk') => {
+        const tex = pedTexture(kind);
+        return new THREE.MeshStandardMaterial({ color: 0x050505, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0, roughness: 0.3 });
+      };
+      h = {
+        red: lens(0x3a0b08, 0xff2414), amber: lens(0x3a2606, 0xffa514), green: lens(0x06301e, 0x1affa0),
+        glow: { red: [], amber: [], green: [] }, walk: ped('walk'), hand: ped('hand'), i, j, axis,
+      };
       this.heads.set(key, h);
     }
     return h;
   }
 
-  /** Signal heads on the near-right corner for each approach, plus street-name signs. */
+  /**
+   * US mast-arm signals: on the far-right corner of each approach a steel pole carries an arm out over
+   * the road with a signal head above each lane, plus a second head on the pole itself. Heads have
+   * 12-inch lenses under visors on a backplate with a yellow reflective border. Each corner also has
+   * walk / don't-walk signals for both crosswalks, and the cross street's name blade rides the arm.
+   */
   private buildSignals(): void {
-    const poles = new PartBuilder(), lamps = new PartBuilder(), names = new PartBuilder();
-    const housing = standard(0x1b1d20, 0.6);
-    const disc = new THREE.CylinderGeometry(0.11, 0.11, 0.05, 16).rotateX(Math.PI / 2);
+    const steel = new PartBuilder(), heads = new PartBuilder(), lamps = new PartBuilder(), names = new PartBuilder();
+    const pole = standard(0x8d9296, 0.45, 0.6);
+    const housing = new THREE.MeshStandardMaterial({ color: 0x141516, roughness: 0.55, metalness: 0.2, side: THREE.DoubleSide });
+    const plate = new THREE.MeshStandardMaterial({ map: backplateTexture(), roughness: 0.6, side: THREE.DoubleSide });
+    const lensGeo = new THREE.CircleGeometry(0.15, 20);
+    const visorGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.3, 14, 1, true, Math.PI / 2, Math.PI).rotateX(Math.PI / 2);
+    const pedGeo = new THREE.PlaneGeometry(0.3, 0.3);
     const nameMats = new Map<string, THREE.Material>();
     const nameMat = (name: string) => {
       let m = nameMats.get(name);
@@ -466,6 +526,7 @@ export class CityMesh {
       }
       return m;
     };
+    const A = ROAD_HALF + 1.6; // corner pole: this far from the centreline both ways
     for (let i = 0; i < LINES; i++) for (let j = 0; j < LINES; j++) {
       const { x, z } = nodePos({ i, j });
       for (const d of [0, 1, 2, 3] as Dir[]) {
@@ -474,31 +535,98 @@ export class CityMesh {
         if (!inBounds(from)) continue;
         const [dx, dz] = DIR_VEC[d];
         const [rx, rz] = rightOf(d);
-        const px = x - dx * (ROAD_HALF + 1.4) + rx * (ROAD_HALF + 1.4), pz = z - dz * (ROAD_HALF + 1.4) + rz * (ROAD_HALF + 1.4);
-        const ry = Math.atan2(-dx, -dz); // the signal faces back towards arriving traffic
+        // Far-right corner, as seen by arriving traffic. Local frame: +z faces that traffic, +x is its right.
+        const px = x + dx * A + rx * A, pz = z + dz * A + rz * A;
+        const ry = Math.atan2(-dx, -dz);
+        const c = Math.cos(ry), sn = Math.sin(ry);
+        const at = (lx: number, ly: number, lz: number, extra: { rx?: number; ry?: number; rz?: number } = {}) =>
+          ({ x: px + lx * c + lz * sn, y: CURB_HEIGHT + ly, z: pz - lx * sn + lz * c, rx: extra.rx ?? 0, ry: ry + (extra.ry ?? 0), rz: extra.rz ?? 0 });
         const h = this.headsFor(i, j, axisOf(d));
-        poles.cylinder(0.09, 0.11, 4.6, MAT.galvanised, { x: px, y: CURB_HEIGHT + 2.3, z: pz }, 10);
-        const local = (lx: number, ly: number, lz: number) => ({ x: px + lx * Math.cos(ry) + lz * Math.sin(ry), y: CURB_HEIGHT + ly, z: pz - lx * Math.sin(ry) + lz * Math.cos(ry), ry });
-        poles.box(0.4, 1.15, 0.28, housing, local(0, 4.3, 0.05), 0.04);
-        poles.box(0.6, 1.35, 0.03, standard(0x111214, 0.7), local(0, 4.3, -0.1));
-        lamps.add(disc, h.red, local(0, 4.67, 0.2));
-        lamps.add(disc, h.amber, local(0, 4.3, 0.2));
-        lamps.add(disc, h.green, local(0, 3.93, 0.2));
-        // Street-name blade on the pole: the cross street's name.
-        const cross = axisOf(d) === 'ew' ? AVENUES[i] : STREETS[j];
-        names.add(new THREE.PlaneGeometry(2.4, 0.45), nameMat(cross), local(0, 3.3, 0.12));
+
+        // Pole, arm and its brace.
+        steel.cylinder(0.15, 0.2, 7.4, pole, at(0, 3.7, 0), 14);
+        steel.cylinder(0.28, 0.3, 0.25, pole, at(0, 0.12, 0), 14); // base collar
+        const armLen = A + LANE_W * 0.2;
+        steel.cylinder(0.08, 0.12, armLen, pole, at(-armLen / 2, 6.75, 0, { rz: Math.PI / 2 }), 10);
+        steel.cylinder(0.03, 0.03, 3.4, pole, at(-1.6, 7.25, 0, { rz: Math.PI / 2 - 0.3 }), 6);
+        steel.cylinder(0.16, 0.16, 0.12, pole, at(0, 7.45, 0), 14); // cap
+
+        // A three-lens head with visors and backplate, its centre at local (lx, ly, lz).
+        const head = (lx: number, ly: number, lz: number) => {
+          heads.box(0.44, 1.2, 0.26, housing, at(lx, ly, lz), 0.04);
+          heads.add(new THREE.PlaneGeometry(0.78, 1.5), plate, at(lx, ly, lz - 0.14));
+          ([['red', 0.39], ['amber', 0], ['green', -0.39]] as const).forEach(([colour, dy]) => {
+            heads.add(visorGeo, housing, at(lx, ly + dy, lz + 0.28));
+            lamps.add(lensGeo, h[colour], at(lx, ly + dy, lz + 0.135));
+            const g = at(lx, ly + dy, lz + 0.3);
+            h.glow[colour].push(g.x, g.y, g.z);
+          });
+        };
+        // Over each approach lane, hanging from the arm; and one on the pole.
+        for (const lane of [0.5, 1.5]) {
+          const lx = -(A - LANE_W * lane);
+          steel.cylinder(0.03, 0.03, 0.35, pole, at(lx, 6.5, 0), 6); // hanger
+          head(lx, 5.7, 0.05);
+        }
+        steel.box(0.12, 0.3, 0.3, pole, at(-0.22, 3.6, 0.1)); // bracket
+        head(-0.48, 3.6, 0.2);
+
+        // Walk / don't walk: one head faces across the street ahead (people walking along the cross street's
+        // traffic), one faces back along this street's crosswalk (walking with this approach's traffic).
+        const cross = this.headsFor(i, j, axisOf(d) === 'ew' ? 'ns' : 'ew');
+        const ped = (lx: number, lz: number, turn: number, mats: Heads) => {
+          heads.box(0.36, 0.72, 0.24, housing, at(lx, 2.9, lz, { ry: turn }), 0.03);
+          const f = (dy: number) => {
+            const ox = Math.sin(turn) * 0.125, oz = Math.cos(turn) * 0.125;
+            return at(lx + ox, 2.9 + dy, lz + oz, { ry: turn });
+          };
+          lamps.add(pedGeo, mats.hand, f(0.17));
+          lamps.add(pedGeo, mats.walk, f(-0.17));
+        };
+        ped(-0.05, 0.3, 0, h); // seen from the near corner: people crossing parallel to this approach
+        ped(-0.3, -0.05, -Math.PI / 2, cross); // seen from across the street ahead
+
+        // Street-name blade for the cross street, on the arm.
+        const crossName = axisOf(d) === 'ew' ? AVENUES[i] : STREETS[j];
+        names.add(new THREE.PlaneGeometry(2.6, 0.48), nameMat(crossName), at(-2.6, 7.2, 0.02));
       }
     }
-    this.group.add(poles.build(true, false), lamps.build(false, false), names.build(false, false));
+    this.group.add(steel.build(true, false), heads.build(true, false), lamps.build(false, false), names.build(false, false));
+    // Lit-lens glow: a soft halo in front of each lit lens, strongest at night.
+    const glowMat = (color: number) => new THREE.PointsMaterial({
+      color, map: glowTexture(), size: 1.6, sizeAttenuation: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    for (const h of this.heads.values()) {
+      const make = (pos: number[], color: number) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        const pts = new THREE.Points(g, glowMat(color));
+        pts.frustumCulled = false;
+        this.group.add(pts);
+        return pts;
+      };
+      h.points = { red: make(h.glow.red, 0xff3020), amber: make(h.glow.amber, 0xffa020), green: make(h.glow.green, 0x30ffb0) };
+    }
   }
 
   /** Signals change with time; windows and shopfronts light up after dark. */
   update(time: number, darkness: number): void {
+    const glow = 0.35 + darkness * 0.65;
+    const blink = Math.floor(time * 2) % 2 === 0;
     for (const h of this.heads.values()) {
       const s: Signal = signalAt(h.i, h.j, h.axis, time);
-      h.red.emissiveIntensity = s === 'red' ? 7 : 0.05;
-      h.amber.emissiveIntensity = s === 'amber' ? 7 : 0.05;
-      h.green.emissiveIntensity = s === 'green' ? 6 : 0.05;
+      h.red.emissiveIntensity = s === 'red' ? 9 : 0;
+      h.amber.emissiveIntensity = s === 'amber' ? 9 : 0;
+      h.green.emissiveIntensity = s === 'green' ? 8 : 0;
+      if (h.points) {
+        (h.points.red.material as THREE.PointsMaterial).opacity = s === 'red' ? glow : 0;
+        (h.points.amber.material as THREE.PointsMaterial).opacity = s === 'amber' ? glow : 0;
+        (h.points.green.material as THREE.PointsMaterial).opacity = s === 'green' ? glow : 0;
+      }
+      // Walk while this axis is green (except its last seconds), flashing hand on the change, solid hand on red.
+      const walk = s === 'green';
+      h.walk.emissiveIntensity = walk ? 3 : 0;
+      h.hand.emissiveIntensity = walk ? 0 : s === 'amber' ? (blink ? 3 : 0) : 3;
     }
     for (const m of this.nightMaterials) m.emissiveIntensity = darkness * 1.6;
     if (this.lampGlow) (this.lampGlow.material as THREE.PointsMaterial).opacity = Math.max(0, darkness - 0.2) * 0.9;

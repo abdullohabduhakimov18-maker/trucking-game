@@ -7,9 +7,10 @@ const el = (tag, cls = '', text = '') => {
         e.textContent = text;
     return e;
 };
-/** How far the wheel turns at full lock, degrees, and the drag distance that gives full lock, px. */
-const WHEEL_LOCK = 270;
-const DRAG_FULL = 95;
+/** Turning the on-screen wheel this far (degrees) gives full lock; it is drawn turning the same amount. */
+const WHEEL_LOCK = 200;
+/** How fast the wheel spins back to centre when let go, lock per second (like a truck's self-centring). */
+const RETURN_RATE = 2.2;
 /** Phone tilt giving full lock, degrees. */
 const TILT_FULL = 28;
 const ACTIONS = [
@@ -38,8 +39,10 @@ export class TouchControls {
         this.tiltBtn = el('button', 'tilt', 'Tilt: off');
         this.buttons = new Map();
         this.dragId = null;
-        this.dragX = 0;
+        /** Finger angle around the wheel centre at the last move, radians. */
+        this.lastAngle = null;
         this.dragSteer = 0;
+        this.lastTime = performance.now();
         this.tilt = false;
         this.tiltSteer = 0;
         this.unlocked = false;
@@ -56,26 +59,49 @@ export class TouchControls {
         this.wheel.append(this.wheelRim);
         const zone = el('div', 'steerzone');
         zone.append(this.wheel, this.tiltBtn);
+        // Grab the wheel anywhere and turn it round its centre, as you would a real one. Dragging
+        // sideways also works: the angle is measured from the wheel's centre, which sits low and left.
+        const angleOf = (e) => {
+            const r = this.wheel.getBoundingClientRect();
+            return Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height / 2)));
+        };
         zone.addEventListener('pointerdown', (e) => {
             if (e.target === this.tiltBtn || this.dragId !== null)
                 return;
             e.preventDefault();
             this.dragId = e.pointerId;
-            this.dragX = e.clientX - this.dragSteer * DRAG_FULL;
-            zone.setPointerCapture(e.pointerId);
+            this.lastAngle = this.offHub(e) ? angleOf(e) : null;
+            try {
+                zone.setPointerCapture(e.pointerId);
+            }
+            catch { /* fine without capture */ }
             onFirstTouch();
+            this.apply();
         });
         zone.addEventListener('pointermove', (e) => {
             if (e.pointerId !== this.dragId)
                 return;
-            this.dragSteer = clamp((e.clientX - this.dragX) / DRAG_FULL, -1, 1);
+            // Near the hub the angle jumps about: only measure the turn once the finger is clear of it.
+            if (!this.offHub(e)) {
+                this.lastAngle = null;
+                return;
+            }
+            const a = angleOf(e);
+            if (this.lastAngle !== null) {
+                let delta = a - this.lastAngle;
+                if (delta > Math.PI)
+                    delta -= Math.PI * 2;
+                if (delta < -Math.PI)
+                    delta += Math.PI * 2;
+                this.dragSteer = clamp(this.dragSteer + (delta * 180) / Math.PI / WHEEL_LOCK, -1, 1);
+            }
+            this.lastAngle = a;
             this.apply();
         });
         const release = (e) => {
             if (e.pointerId !== this.dragId)
                 return;
             this.dragId = null;
-            this.dragSteer = 0;
             this.apply();
         };
         zone.addEventListener('pointerup', release);
@@ -102,11 +128,27 @@ export class TouchControls {
             bar.append(b);
         }
         this.root.append(zone, pedals, bar);
+        const tick = () => {
+            requestAnimationFrame(tick);
+            const now = performance.now();
+            const dt = Math.min(0.1, (now - this.lastTime) / 1000);
+            this.lastTime = now;
+            if (this.dragId === null && !this.tilt && this.dragSteer !== 0) {
+                const step = RETURN_RATE * dt;
+                this.dragSteer = Math.abs(this.dragSteer) <= step ? 0 : this.dragSteer - Math.sign(this.dragSteer) * step;
+                this.apply();
+            }
+        };
+        requestAnimationFrame(tick);
         // The first touch goes full screen and holds landscape where the browser allows it.
         addEventListener('pointerdown', () => this.immersive(), { once: true });
         // No pinch zoom or double-tap zoom while playing.
         document.addEventListener('gesturestart', (e) => e.preventDefault());
         document.addEventListener('dblclick', (e) => e.preventDefault());
+    }
+    offHub(e) {
+        const r = this.wheel.getBoundingClientRect();
+        return Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)) > r.width * 0.15;
     }
     immersive() {
         if (this.unlocked)
@@ -145,8 +187,8 @@ export class TouchControls {
         this.apply();
     }
     apply() {
-        const steer = this.dragId !== null ? this.dragSteer : this.tilt ? this.tiltSteer : 0;
-        this.input.setSteer(this.dragId !== null || this.tilt ? steer : null);
+        const steer = this.tilt && this.dragId === null ? this.tiltSteer : this.dragSteer;
+        this.input.setSteer(this.dragId !== null || this.tilt || this.dragSteer !== 0 ? steer : null);
         this.wheelRim.style.transform = `rotate(${steer * WHEEL_LOCK}deg)`;
         this.wheel.classList.toggle('on', this.dragId !== null);
     }
