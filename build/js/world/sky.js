@@ -129,6 +129,12 @@ export class Atmosphere {
             this.clouds.add(s);
         }
     }
+    /** Shadow map resolution (lowered on slow devices to keep the frame rate). */
+    setShadowSize(size) {
+        this.sun.shadow.mapSize.set(size, size);
+        this.sun.shadow.map?.dispose();
+        this.sun.shadow.map = null;
+    }
     /** Follows the game clock and weather, and keeps lights and shadows centred on the truck. */
     update(dt, env, truckX, truckY, truckZ, camera) {
         const elev = env.sunElevation;

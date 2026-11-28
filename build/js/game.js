@@ -80,7 +80,11 @@ export class Game {
         this.hudTimer = 0;
         this.accumulator = 0;
         this.lastFrame = performance.now();
-        this.pixelRatio = Math.min(devicePixelRatio || 1, MOBILE ? 1.5 : 2);
+        /** Never render coarser than this: below it the picture is visibly soft. */
+        this.minPixelRatio = Math.min(devicePixelRatio || 1, MOBILE ? 1.5 : 1);
+        this.maxPixelRatio = Math.min(devicePixelRatio || 1, 2);
+        this.pixelRatio = this.maxPixelRatio;
+        this.shadowSize = MOBILE ? 1024 : 2048;
         this.frameTimes = [];
         this.sinceResize = 0;
         // ---------------------------------------------------------------- simulation
@@ -99,7 +103,7 @@ export class Game {
                 return this.city.isRaised(x, z) ? CURB_HEIGHT : 0;
             return this.region.surface(x, z);
         };
-        this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !MOBILE || (devicePixelRatio || 1) < 2, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+        this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
         this.renderer.setPixelRatio(this.pixelRatio);
         this.renderer.shadowMap.enabled = true;
         this.renderer.shadowMap.type = MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
@@ -851,11 +855,16 @@ export class Game {
         r.setViewport(0, 0, innerWidth, innerHeight);
     }
     resize() {
-        this.renderer.setSize(innerWidth, innerHeight, false);
+        // Sizing the canvas style to the visible window exactly: no stretching, so no blur.
+        this.renderer.setSize(innerWidth, innerHeight, true);
         this.camera.aspect = innerWidth / innerHeight;
         this.camera.updateProjectionMatrix();
     }
-    /** Lowers the render resolution if frames are consistently slow; raises it again only after a long good run. */
+    /**
+     * Keeps the frame rate up without going blurry: if frames are consistently slow it first trims the
+     * render resolution (never below the screen's own pixels), then the shadow detail. Both come back
+     * after a long good run.
+     */
     adaptResolution(elapsed) {
         this.frameTimes.push(elapsed);
         this.sinceResize += elapsed;
@@ -864,12 +873,26 @@ export class Game {
         const sorted = [...this.frameTimes].sort((a, b) => a - b);
         const median = sorted[Math.floor(sorted.length / 2)];
         this.frameTimes = [];
-        const max = Math.min(devicePixelRatio || 1, MOBILE ? 1.5 : 2);
         let next = this.pixelRatio;
-        if (median > 1 / (MOBILE ? 32 : 40))
-            next = Math.max(0.6, this.pixelRatio - 0.2);
-        else if (median < 1 / 75 && this.sinceResize > 15)
-            next = Math.min(max, this.pixelRatio + 0.1);
+        const slow = median > 1 / (MOBILE ? 30 : 40), fast = median < 1 / 58 && this.sinceResize > 12;
+        if (slow) {
+            if (this.pixelRatio > this.minPixelRatio + 0.01)
+                next = Math.max(this.minPixelRatio, this.pixelRatio - 0.25);
+            else if (this.shadowSize > 512) {
+                this.shadowSize /= 2;
+                this.atmosphere.setShadowSize(this.shadowSize);
+                this.sinceResize = 0;
+            }
+        }
+        else if (fast) {
+            if (this.shadowSize < (MOBILE ? 1024 : 2048)) {
+                this.shadowSize *= 2;
+                this.atmosphere.setShadowSize(this.shadowSize);
+                this.sinceResize = 0;
+            }
+            else
+                next = Math.min(this.maxPixelRatio, this.pixelRatio + 0.25);
+        }
         if (Math.abs(next - this.pixelRatio) > 0.01) {
             this.sinceResize = 0;
             this.pixelRatio = next;

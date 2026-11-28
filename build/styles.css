@@ -3,7 +3,7 @@
 * { box-sizing: border-box; min-width: 0; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #ead6b6; color: #fff;
   font: 16px/1.4 Overpass, system-ui, sans-serif; user-select: none; -webkit-user-select: none; touch-action: none; }
-#game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+#game { position: fixed; left: 0; top: 0; display: block; }
 .hidden { display: none !important; }
 
 .sign { background: var(--green); border: 3px solid #fff; border-radius: 10px;
