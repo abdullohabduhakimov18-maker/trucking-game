@@ -28,7 +28,7 @@ const TRAILER_NAMES = {
 };
 /** Builds and updates every piece of on-screen UI. */
 export class Hud {
-    constructor(root, isTouch, onResume) {
+    constructor(root, isTouch, onResume, onSwitchLoad = () => undefined) {
         this.fuelLabel = el('span', 'fuellabel', 'Fuel');
         this.minimap = el('canvas', 'minimap');
         this.jobSign = el('div', 'sign job hidden');
@@ -72,6 +72,7 @@ export class Hud {
         this.introStart = el('button', 'btn big', 'Start your shift');
         this.toastTimer = 0;
         this.promptText = '';
+        this.menuHandlers = null;
         if (isTouch)
             document.body.classList.add('touch');
         this.jobSign.append(el('div', 'to', this.jobDest, this.jobKm), el('div', 'sub', this.jobCargo, this.jobClock));
@@ -81,11 +82,15 @@ export class Hud {
         const help = el('div', 'help', 'Press ', kbd('F1'), ' for controls');
         this.helpCard = el('div', 'overlay hidden', el('div', 'sign res keycard', el('h2', '', 'Controls'), ...KEY_HELP.map(([k, v]) => el('div', 'row', el('span', '', v), el('b', '', k))), el('p', 'small', 'Press F1 or Esc to close')));
         const rotate = el('div', 'rotate', el('div', 'phone'), el('p', '', 'Turn your phone sideways to drive'));
-        this.menu = el('div', 'overlay hidden', el('div', 'panel board', el('div', 'boardhead', wordmark('md'), el('h1', '', 'Job board')), el('div', 'boardgrid', el('div', '', el('h3', '', 'Available loads'), this.offerGrid), el('div', 'side', this.careerBox, el('h3', '', 'Garage'), this.garage)), isTouch ? el('div', 'keys', 'Tap a load to take it') : el('div', 'keys', 'Press ', kbd('1'), '–', kbd('0'), ' to take a load · ', kbd('F1'), ' for all controls')));
+        const moreLoads = el('button', 'btn ghost small moreloads', '↻ Show other loads');
+        moreLoads.addEventListener('click', () => this.menuHandlers?.more());
+        this.menu = el('div', 'overlay hidden', el('div', 'panel board', el('div', 'boardhead', wordmark('md'), el('h1', '', 'Job board'), moreLoads), el('div', 'boardgrid', el('div', '', el('h3', '', 'Available loads'), this.offerGrid), el('div', 'side', this.careerBox, el('h3', '', 'Garage'), this.garage)), isTouch ? el('div', 'keys', 'Tap a load to take it') : el('div', 'keys', 'Press ', kbd('1'), '–', kbd('0'), ' to take a load · ', kbd('F1'), ' for all controls')));
         this.result = el('div', 'overlay hidden', el('div', 'sign res', this.resultTitle, this.resultStars, this.resultRows, el('div', 'actions', this.resultButton)));
         const resume = el('button', 'btn', 'Resume');
         resume.addEventListener('click', onResume);
-        this.pauseLayer = el('div', 'overlay hidden', el('div', 'sign res centred', el('h2', '', 'Paused'), el('p', '', 'The road will wait.'), isTouch ? el('p', 'small touchhelp', 'Drag the wheel or turn Tilt on to steer · hold GAS and BRAKE (hold BRAKE when stopped to reverse) · P parking brake · EB engine brake · ↺ back onto the road') : '', resume));
+        const switchLoad = el('button', 'btn ghost', 'Choose another load');
+        switchLoad.addEventListener('click', onSwitchLoad);
+        this.pauseLayer = el('div', 'overlay hidden', el('div', 'sign res centred', el('h2', '', 'Paused'), el('p', '', 'The road will wait.'), isTouch ? el('p', 'small touchhelp', 'Drag the wheel or turn Tilt on to steer · hold GAS and BRAKE (hold BRAKE when stopped to reverse) · P parking brake · EB engine brake · ↺ back onto the road · 📋 choose another load') : '', el('div', 'pausebtns', resume, switchLoad)));
         this.introLayer.append(el('div', 'introbrand', wordmark('lg'), el('div', 'presents', 'presents')), el('h1', 'introtitle', 'Long Haul'), el('p', 'introsub', 'Denver streets · Colorado highways · the Rocky Mountains · frozen Lake Dillon'), this.introCaption, el('div', 'introactions', this.introStart, isTouch ? '' : el('span', 'small', 'or press Enter')));
         root.append(...this.mirrors, el('div', 'topleft', this.jobSign, this.gps), this.cash, this.status, this.toastEl, this.promptEl, dash, this.minimap, help, this.menu, this.result, this.pauseLayer, this.helpCard, this.introLayer, rotate);
     }
@@ -101,6 +106,7 @@ export class Hud {
     beginIntro() { document.body.classList.add('in-intro'); }
     // ---------------------------------------------------------------- job board
     showMenu(offers, career, handlers) {
+        this.menuHandlers = handlers;
         const lvl = career.level;
         this.offerGrid.replaceChildren(...offers.map((o, i) => {
             const locked = false; // every load is open to every driver

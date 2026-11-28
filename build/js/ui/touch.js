@@ -24,6 +24,7 @@ const ACTIONS = [
     { id: 'fuel', label: '⛽', title: 'Hold at a pump to refuel', hold: 'refuel' },
     { id: 'cam', label: '🎥', key: 'KeyC', title: 'Camera' },
     { id: 'recover', label: '↺', key: 'KeyR', title: 'Recover onto the road' },
+    { id: 'switch', label: '📋', key: 'KeyJ', title: 'Choose another load' },
     { id: 'pause', label: 'II', key: 'KeyP', title: 'Pause' },
 ];
 /**

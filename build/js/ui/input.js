@@ -70,6 +70,7 @@ export const KEY_HELP = [
     ['H', 'Horn'],
     ['F', 'Hold at a truck-stop pump to refuel'],
     ['R', 'Recover the truck onto the road'],
+    ['J', 'Choose another load (press twice)'],
     ['M', 'Sound on / off'],
     ['− / =', 'Volume down / up'],
     ['P', 'Pause'],

@@ -244,3 +244,7 @@ body.touch .caption { margin-top: 8px; font-size: 15px; } body.touch .btn.big { 
 @keyframes turn { 0%, 25% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
 body:has(.overlay:not(.hidden)) :is(.minimap, .status, .dash, .topleft, .prompt, .mirror) { visibility: hidden; }
 body.touch .upgrade { flex-wrap: wrap; }
+
+.boardhead .moreloads { margin-left: auto; align-self: center; }
+.pausebtns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.btn.ghost { background: transparent; color: #fff; border: 2px solid rgba(255, 255, 255, .8); }

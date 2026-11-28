@@ -41,7 +41,7 @@ export interface DashReadout {
 export type GpsArrow = 'left' | 'right' | 'straight' | 'uturn' | 'arrive';
 const ARROWS: Record<GpsArrow, string> = { left: '↰', right: '↱', straight: '↑', uturn: '↶', arrive: '◎' };
 
-export interface MenuHandlers { pick(index: number): void; buy(id: Upgrade['id']): void }
+export interface MenuHandlers { pick(index: number): void; buy(id: Upgrade['id']): void; more(): void }
 
 const TRAILER_NAMES: Record<string, string> = {
   box: 'Box trailer', reefer: 'Refrigerated', 'flatbed-timber': 'Flatbed', 'flatbed-steel': 'Flatbed', 'flatbed-pipes': 'Flatbed', tanker: 'Tanker', container: 'Container',
@@ -97,7 +97,9 @@ export class Hud {
   private toastTimer = 0;
   private promptText = '';
 
-  constructor(root: HTMLElement, isTouch: boolean, onResume: () => void) {
+  private menuHandlers: MenuHandlers | null = null;
+
+  constructor(root: HTMLElement, isTouch: boolean, onResume: () => void, onSwitchLoad: () => void = () => undefined) {
     if (isTouch) document.body.classList.add('touch');
 
     this.jobSign.append(el('div', 'to', this.jobDest, this.jobKm), el('div', 'sub', this.jobCargo, this.jobClock));
@@ -120,9 +122,11 @@ export class Hud {
       el('p', 'small', 'Press F1 or Esc to close')));
 
     const rotate = el('div', 'rotate', el('div', 'phone'), el('p', '', 'Turn your phone sideways to drive'));
+    const moreLoads = el('button', 'btn ghost small moreloads', '↻ Show other loads');
+    moreLoads.addEventListener('click', () => this.menuHandlers?.more());
 
     this.menu = el('div', 'overlay hidden', el('div', 'panel board',
-      el('div', 'boardhead', wordmark('md'), el('h1', '', 'Job board')),
+      el('div', 'boardhead', wordmark('md'), el('h1', '', 'Job board'), moreLoads),
       el('div', 'boardgrid',
         el('div', '', el('h3', '', 'Available loads'), this.offerGrid),
         el('div', 'side', this.careerBox, el('h3', '', 'Garage'), this.garage)),
@@ -132,7 +136,9 @@ export class Hud {
 
     const resume = el('button', 'btn', 'Resume');
     resume.addEventListener('click', onResume);
-    this.pauseLayer = el('div', 'overlay hidden', el('div', 'sign res centred', el('h2', '', 'Paused'), el('p', '', 'The road will wait.'), isTouch ? el('p', 'small touchhelp', 'Drag the wheel or turn Tilt on to steer · hold GAS and BRAKE (hold BRAKE when stopped to reverse) · P parking brake · EB engine brake · ↺ back onto the road') : '', resume));
+    const switchLoad = el('button', 'btn ghost', 'Choose another load');
+    switchLoad.addEventListener('click', onSwitchLoad);
+    this.pauseLayer = el('div', 'overlay hidden', el('div', 'sign res centred', el('h2', '', 'Paused'), el('p', '', 'The road will wait.'), isTouch ? el('p', 'small touchhelp', 'Drag the wheel or turn Tilt on to steer · hold GAS and BRAKE (hold BRAKE when stopped to reverse) · P parking brake · EB engine brake · ↺ back onto the road · 📋 choose another load') : '', el('div', 'pausebtns', resume, switchLoad)));
 
     this.introLayer.append(
       el('div', 'introbrand', wordmark('lg'), el('div', 'presents', 'presents')),
@@ -163,6 +169,7 @@ export class Hud {
   // ---------------------------------------------------------------- job board
 
   showMenu(offers: readonly JobOffer[], career: Career, handlers: MenuHandlers): void {
+    this.menuHandlers = handlers;
     const lvl = career.level;
     this.offerGrid.replaceChildren(...offers.map((o, i) => {
       const locked = false; // every load is open to every driver

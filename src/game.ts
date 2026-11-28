@@ -117,6 +117,8 @@ export class Game {
   private readonly mirrorView = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
 
   private frame = 0;
+  /** Until when a second J press drops the load. */
+  private switchArmed = 0;
   private hitCooldown = 0;
   private slideCooldown = 0;
   private hudTimer = 0;
@@ -162,7 +164,7 @@ export class Game {
     this.roadTraffic = new RoadTraffic(this.scene, this.region, MOBILE ? 10 : 16);
     this.mirrors = ([-1, 1] as const).map((side) => this.makeMirror(side));
 
-    this.hud = new Hud(uiRoot, this.input.isTouchDevice, () => this.setPaused(false));
+    this.hud = new Hud(uiRoot, this.input.isTouchDevice, () => this.setPaused(false), () => this.chooseAnotherLoad());
     this.minimap = new Minimap(this.hud.minimap, this.city, this.region);
     if (this.input.isTouchDevice) {
       this.touchControls = new TouchControls(this.input, (code) => this.input.press(code), () => this.audio.unlock());
@@ -258,19 +260,40 @@ export class Game {
 
   // ---------------------------------------------------------------- jobs
 
+  /** The job board: loads from where the rig is now (at a depot, or wherever it stopped). */
   private openMenu(): void {
     this.state = 'menu';
-    const from = this.here;
-    this.offers = makeOffers(this.allDepots, from, (d) => {
-      const g = this.nav.guide(from.start.x, from.start.z, from.start.heading, d, 1);
-      return Math.max(g.remaining, Math.hypot(d.gate.x - from.gate.x, d.gate.z - from.gate.z) * 1.2);
+    const tr = this.truck;
+    const atDepot = this.depotAt(tr.x, tr.z) === this.here;
+    const x = atDepot ? this.here.start.x : tr.x, z = atDepot ? this.here.start.z : tr.z, h = atDepot ? this.here.start.heading : tr.heading;
+    this.offers = makeOffers(this.allDepots, this.here, (d) => {
+      const g = this.nav.guide(x, z, h, d, 1);
+      return Math.max(g.remaining, Math.hypot(d.gate.x - x, d.gate.z - z) * 1.2);
     });
     this.showBoard();
+  }
+
+  /** Drops the current load (no charge) and opens the job board right where the rig is. */
+  private chooseAnotherLoad(): void {
+    if (!this.job || (this.state !== 'driving' && this.state !== 'paused')) return;
+    if (this.state === 'paused') { this.state = 'driving'; this.hud.setPaused(false); }
+    const tr = this.truck;
+    tr.speed = 0;
+    tr.parkingBrake = true;
+    this.job = null;
+    this.marker.hide();
+    this.hud.setJob(null);
+    this.hud.prompt('');
+    this.guide = null;
+    this.switchArmed = 0;
+    this.openMenu();
+    this.hud.toast('Load handed back: pick another', 2);
   }
 
   private showBoard(): void {
     this.hud.showMenu(this.offers, this.career, {
       pick: (i) => this.startJob(i),
+      more: () => { this.openMenu(); this.hud.toast('New loads posted', 1.2); },
       buy: (id) => {
         if (this.career.buy(id)) { this.applyCareer(); this.hud.toast('Fitted in the garage', 1.6); }
         this.showBoard();
@@ -386,6 +409,11 @@ export class Game {
       case 'KeyZ': if (!tr.automatic && !tr.shiftDown()) this.hud.toast('Engine would over-rev', 1); break;
       case 'KeyL': tr.lights = (tr.lights + 1) % 3; this.hud.toast(['Lights off', 'Dipped headlights', 'Main beam'][tr.lights], 1); break;
       case 'KeyR': this.recover(); break;
+      case 'KeyJ':
+        // Twice within three seconds, so a stray key press doesn't throw the load away.
+        if (performance.now() < this.switchArmed) this.chooseAnotherLoad();
+        else { this.switchArmed = performance.now() + 3000; this.hud.toast(`${this.key('J', '📋')} again to drop this load and choose another`, 2.5); }
+        break;
       default: break;
     }
   }
