@@ -72,6 +72,7 @@ Hold the phone sideways. Drag the steering wheel at the bottom left, or tap **Ti
 | V | Mirrors on or off |
 | C | Camera: chase, cab (with dashboard), high |
 | H / M / P / R | Horn / sound / pause / recover onto the road |
+| N | Engine sound on or off (other sounds stay) |
 | − / = | Volume |
 | 1–0 | Take a load from the job board |
 | F | Hold at a pump to refuel |
@@ -123,6 +124,7 @@ src/
     depots.ts           depot meshes
     terrain.ts          streamed landscape around the camera
     countryside.ts      road surfaces, ice, signs, towns and villages, forests
+    houses.ts           American houses: siding, shingles, porches, garages, fences
     pedestrians.ts      people on the pavements and crosswalks
     debris.ts           crash debris, steam and smoke
     marker.ts           the destination bay and its beacon

@@ -30,6 +30,7 @@ const ACTIONS: Action[] = [
   { id: 'recover', label: '↺', key: 'KeyR', title: 'Recover onto the road' },
   { id: 'switch', label: '📋', key: 'KeyJ', title: 'Choose another load' },
   { id: 'cruise', label: '⏩', key: 'KeyK', title: 'Cruise, speed limit, autopilot' },
+  { id: 'engine', label: '🔇', key: 'KeyN', title: 'Engine sound on or off' },
   { id: 'pause', label: 'II', key: 'KeyP', title: 'Pause' },
 ];
 
@@ -186,9 +187,9 @@ export class TouchControls {
   }
 
   /** Lights up the buttons whose function is switched on. */
-  sync(state: { left: boolean; right: boolean; hazard: boolean; park: boolean; eb: boolean; lights: number; cruise?: boolean }): void {
+  sync(state: { left: boolean; right: boolean; hazard: boolean; park: boolean; eb: boolean; lights: number; cruise?: boolean; engineMuted?: boolean }): void {
     const set = (id: string, on: boolean) => this.buttons.get(id)?.classList.toggle('on', on);
     set('left', state.left); set('right', state.right); set('hazard', state.hazard);
-    set('park', state.park); set('eb', state.eb); set('lights', state.lights > 0); set('cruise', !!state.cruise);
+    set('park', state.park); set('eb', state.eb); set('lights', state.lights > 0); set('cruise', !!state.cruise); set('engine', !!state.engineMuted);
   }
 }

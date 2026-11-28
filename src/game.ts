@@ -422,6 +422,7 @@ export class Game {
       case 'KeyC': this.cameraMode = (this.cameraMode + 1) % 3; break;
       case 'KeyV': this.mirrorsOn = !this.mirrorsOn; break;
       case 'KeyM': this.audio.muted = !this.audio.muted; this.hud.toast(this.audio.muted ? 'Sound off' : 'Sound on', 1.2); break;
+      case 'KeyN': this.hud.toast(this.audio.toggleEngine() ? 'Engine sound off (other sounds stay on)' : 'Engine sound on', 1.6); break;
       case 'Minus': case 'NumpadSubtract': this.hud.toast(`Volume ${Math.round(this.audio.adjustVolume(-0.1) * 100)}%`, 1); break;
       case 'Equal': case 'NumpadAdd': this.hud.toast(`Volume ${Math.round(this.audio.adjustVolume(0.1) * 100)}%`, 1); break;
       default:
@@ -982,7 +983,7 @@ export class Game {
     }, job, g?.remaining ?? 0, this.env.seconds);
     this.touchControls?.sync({
       left: tr.indicator === 'left', right: tr.indicator === 'right', hazard: tr.indicator === 'hazard',
-      park: tr.parkingBrake, eb: tr.engineBrake, lights: tr.lights, cruise: this.assist !== 'off',
+      park: tr.parkingBrake, eb: tr.engineBrake, lights: tr.lights, cruise: this.assist !== 'off', engineMuted: this.audio.engineMuted,
     });
     this.hud.setCruise(this.assist === 'off' ? '' : this.assist === 'cruise' ? `CRUISE ${Math.round(this.cruiseSpeed * 2.23694)}` : this.assist === 'limit' ? 'FOLLOW LIMIT' : 'AUTOPILOT');
     if (g) {

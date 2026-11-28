@@ -7,6 +7,7 @@ import { fbm, smoothstep } from '../core/noise';
 import { LAKE, RIVERS, ROAD_HALF_WIDTH, ROAD_LANE, waterLevel, type Region, type RegionalRoad } from '../core/region';
 import { buildDepot } from './depots';
 import { speedSignMaterial } from './signs';
+import { buildHouse, houseMaterials } from './houses';
 import { aspenGeometry, broadleafGeometry, bushGeometry, pineGeometry } from './vegetation';
 import { MOBILE } from '../core/config';
 
@@ -361,7 +362,6 @@ export class Countryside {
   private buildSettlements(nightMaterials: THREE.MeshStandardMaterial[]): void {
     const region = this.region;
     const b = new PartBuilder();
-    const roofTile = standard(0x8a3b2a, 0.8), roofMetal = standard(0x6d747b, 0.5, 0.5);
     const walls = [0xe9dcc3, 0xd8c7a6, 0xf2efe6, 0xc9b28a, 0xb7c4c9].map((c) => standard(c, 0.85));
     const glass = MAT.glass;
     const shop = new PaintedTexture(512, 192, (ctx, _w, h) => {
@@ -379,25 +379,22 @@ export class Countryside {
     shop.texture.wrapS = THREE.RepeatWrapping;
     const shopMat = new THREE.MeshStandardMaterial({ map: shop.texture, roughness: 0.6, emissive: 0xffe2b0, emissiveIntensity: 0 });
     nightMaterials.push(shopMat);
+    const homes = houseMaterials(nightMaterials);
     for (const s of region.structures) {
       const w = s.x1 - s.x0, d = s.z1 - s.z0, cx = (s.x0 + s.x1) / 2, cz = (s.z0 + s.z1) / 2;
       const wall = walls[s.style % walls.length];
-      b.box(w, s.height, d, wall, { x: cx, y: s.y + s.height / 2 - 0.3, z: cz });
       if (s.kind === 'house') {
-        // Pitched roof along the longer side, chimney, door and windows.
-        const long = w > d ? 'x' : 'z';
-        const span = long === 'x' ? d : w, run = long === 'x' ? w : d;
-        const gable = new THREE.Shape();
-        gable.moveTo(-span / 2 - 0.4, 0); gable.lineTo(span / 2 + 0.4, 0); gable.lineTo(0, span * 0.42); gable.closePath();
-        const roof = new THREE.ExtrudeGeometry(gable, { depth: run + 0.6, bevelEnabled: false }).translate(0, 0, -(run + 0.6) / 2);
-        if (long === 'x') roof.rotateY(Math.PI / 2);
-        b.add(roof, s.style % 2 ? roofTile : roofMetal, { x: cx, y: s.y + s.height - 0.3, z: cz });
-        b.box(0.6, 1.4, 0.6, standard(0x8a5a40, 0.9), { x: cx + w * 0.2, y: s.y + s.height + 1.0, z: cz + d * 0.15 });
-        for (const sgn of [-1, 1]) {
-          if (s.faces === 'x') b.box(0.05, 1.1, 1.2, glass, { x: sgn < 0 ? s.x0 - 0.02 : s.x1 + 0.02, y: s.y + 2.4, z: cz + sgn * d * 0.2 });
-          else b.box(1.2, 1.1, 0.05, glass, { x: cx + sgn * w * 0.2, y: s.y + 2.4, z: sgn < 0 ? s.z0 - 0.02 : s.z1 + 0.02 });
-        }
-      } else {
+        // Which way the road is, and how far its edge lies in front of the house.
+        const near = region.nearest(cx, cz, 80);
+        const p = near ? near.road.at(near.t) : { x: cx, z: cz + 20 };
+        const front: 1 | -1 = (s.faces === 'z' ? p.z - cz : p.x - cx) >= 0 ? 1 : -1;
+        const depth = s.faces === 'z' ? d : w;
+        const toRoad = Math.max(2, (near?.distance ?? 15) - depth / 2 - ROAD_HALF_WIDTH - 0.4);
+        buildHouse(b, s, homes, toRoad, front);
+        continue;
+      }
+      b.box(w, s.height, d, wall, { x: cx, y: s.y + s.height / 2 - 0.3, z: cz });
+      {
         // Shopfronts on the street faces and upper-floor windows.
         const floors = Math.max(1, Math.floor((s.height - 4) / 3.2));
         for (const sgn of [-1, 1]) {

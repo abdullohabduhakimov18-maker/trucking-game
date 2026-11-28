@@ -61,6 +61,14 @@ function softClip(amount: number): Float32Array<ArrayBuffer> {
  */
 export class EngineAudio {
   muted = false;
+  /** Engine, turbo, intake and engine-brake sounds off; horn, signals, air brakes and crashes stay. Remembered. */
+  engineMuted = ((): boolean => { try { return localStorage.getItem('longhaul-engine-muted') === '1'; } catch { return false; } })();
+
+  toggleEngine(): boolean {
+    this.engineMuted = !this.engineMuted;
+    try { localStorage.setItem('longhaul-engine-muted', this.engineMuted ? '1' : '0'); } catch { /* not saved */ }
+    return this.engineMuted;
+  }
   /** Overall volume, 0..1. */
   volume = EngineAudio.savedVolume();
   private ctx: AudioContext | null = null;
@@ -179,18 +187,19 @@ export class EngineAudio {
     const now = ctx.currentTime;
     n.master.gain.setTargetAtTime(this.volume, now, 0.05);
     const on = s.driving && !this.muted;
+    const engineOn = on && !this.engineMuted;
     const load = s.throttle;
     const rate = s.rpm / REFERENCE_RPM;
     n.engine.playbackRate.setTargetAtTime(rate, now, 0.06);
     n.brake.playbackRate.setTargetAtTime(rate, now, 0.06);
     n.engineFilter.frequency.setTargetAtTime(260 + load * 1100 + s.rpm * 0.25, now, 0.08);
-    n.engineGain.gain.setTargetAtTime(on ? 0.16 + load * 0.2 : 0, now, 0.08);
+    n.engineGain.gain.setTargetAtTime(engineOn ? 0.16 + load * 0.2 : 0, now, 0.08);
     n.sub.frequency.setTargetAtTime((s.rpm / 60) * (CYLINDERS / 2), now, 0.06);
-    n.subGain.gain.setTargetAtTime(on ? 0.1 + load * 0.08 : 0, now, 0.1);
+    n.subGain.gain.setTargetAtTime(engineOn ? 0.1 + load * 0.08 : 0, now, 0.1);
     n.turbo.frequency.setTargetAtTime(1600 + s.rpm * 1.3, now, 0.3);
-    n.turboGain.gain.setTargetAtTime(on ? load * (s.rpm / 2100) ** 2 * 0.012 : 0, now, 0.25);
-    n.intakeGain.gain.setTargetAtTime(on ? load * 0.035 * (s.rpm / 1500) : 0, now, 0.1);
-    n.brakeGain.gain.setTargetAtTime(on ? s.engineBrake * 0.3 * Math.min(1, s.rpm / 1500) : 0, now, 0.12);
+    n.turboGain.gain.setTargetAtTime(engineOn ? load * (s.rpm / 2100) ** 2 * 0.012 : 0, now, 0.25);
+    n.intakeGain.gain.setTargetAtTime(engineOn ? load * 0.035 * (s.rpm / 1500) : 0, now, 0.1);
+    n.brakeGain.gain.setTargetAtTime(engineOn ? s.engineBrake * 0.3 * Math.min(1, s.rpm / 1500) : 0, now, 0.12);
     n.hornGain.gain.setTargetAtTime(on && s.horn ? 0.07 : 0, now, 0.02);
     n.rainGain.gain.setTargetAtTime(!this.muted ? s.rain * 0.06 : 0, now, 0.5);
     n.scrubGain.gain.setTargetAtTime(on && s.sliding ? 0.08 : 0, now, 0.05);
