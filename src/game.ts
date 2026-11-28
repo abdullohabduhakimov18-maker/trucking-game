@@ -8,7 +8,7 @@ import { rigInBay, type Depot } from './core/depot';
 import { Environment } from './core/environment';
 import { setMaxAnisotropy } from './core/gfx';
 import { PLACE_INFO, acceptOffer, makeOffers, settle, type Job, type JobOffer } from './core/jobs';
-import { MPH_PER_KMH, formatClock, formatMiles, formatMoney, formatPounds, wrapAngle } from './core/math';
+import { MPH_PER_KMH, formatDuration, formatMiles, formatMoney, formatPounds, wrapAngle } from './core/math';
 import { Navigator, type Guidance } from './core/navigator';
 import { smoothstep } from './core/noise';
 import { LAKE, ROAD_LANE, Region } from './core/region';
@@ -299,7 +299,7 @@ export class Game {
     const rows: Array<[string, string]> = [
       ['Delivered to', `${job.depot.name}, bay ${job.bay}`],
       ['Cargo', `${job.cargo.name}, ${formatPounds(job.cargo.tonnes)}`],
-      ['Time taken', `${formatClock(job.elapsed / 60)} of ${formatClock(job.deadline / 60)} h`],
+      ['Time taken', `${formatDuration(job.elapsed)} (allowed ${formatDuration(job.deadline)})`],
       ['Job pay', formatMoney(job.pay)],
       [`Cargo damage (${Math.round(this.truck.damage)}%)`, formatMoney(-s.damageCut)],
       ['Late penalty', formatMoney(-s.lateCut)],
@@ -679,7 +679,7 @@ export class Game {
       indicatorLeft: tr.blinkOn && (tr.indicator === 'left' || tr.indicator === 'hazard'),
       indicatorRight: tr.blinkOn && (tr.indicator === 'right' || tr.indicator === 'hazard'),
       parkingBrake: tr.parkingBrake, engineBrake: tr.engineBrake, lights: tr.lights,
-    }, job, g?.remaining ?? 0);
+    }, job, g?.remaining ?? 0, this.env.seconds);
     this.touchControls?.sync({
       left: tr.indicator === 'left', right: tr.indicator === 'right', hazard: tr.indicator === 'hazard',
       park: tr.parkingBrake, eb: tr.engineBrake, lights: tr.lights,

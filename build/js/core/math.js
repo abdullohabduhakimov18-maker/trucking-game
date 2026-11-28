@@ -27,6 +27,16 @@ export function formatMiles(metres) {
 /** Cargo weight in pounds, from metric tonnes. */
 export const formatPounds = (tonnes) => `${(Math.round((tonnes * 2204.62) / 100) * 100).toLocaleString('en-US')} lb`;
 export const MPH_PER_KMH = 1 / 1.609344;
+/** A span of game time in seconds, as "1 h 25 min" or "40 min". */
+export function formatDuration(seconds) {
+    const m = Math.max(0, Math.round(seconds / 60));
+    return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
+}
+/** Time of day from game seconds, as "16:32". */
+export function formatTimeOfDay(seconds) {
+    const m = Math.floor(seconds / 60) % 1440;
+    return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+}
 export function formatClock(seconds) {
     const s = Math.max(0, Math.round(seconds));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;

@@ -1,5 +1,5 @@
 import { PLACE_INFO } from '../core/jobs.js';
-import { clamp, formatClock, formatMiles, formatMoney, formatPounds } from '../core/math.js';
+import { clamp, formatDuration, formatMiles, formatMoney, formatPounds, formatTimeOfDay } from '../core/math.js';
 import { KEY_HELP } from './input.js';
 function el(tag, className = '', ...children) {
     const node = document.createElement(tag);
@@ -105,7 +105,7 @@ export class Hud {
             const locked = o.level > lvl;
             const row = (label, value) => el('div', 'row', el('span', '', label), el('b', '', value));
             const info = PLACE_INFO[o.depot.place];
-            const card = el('button', `sign offer${locked ? ' locked' : ''}`, el('span', 'k', locked ? `Level ${o.level}` : String(i + 1)), el('div', 'tier', `${o.depot.place === 'City' ? 'Denver' : o.depot.place} · ${info?.blurb ?? ''}`), el('div', 'd', o.depot.name), row(`${o.cargo.name} · ${formatPounds(o.cargo.tonnes)}`, TRAILER_NAMES[o.cargo.trailer] ?? ''), row('Distance', `about ${formatMiles(o.metres)}`), row('Deliver within', `${formatClock(o.deadline / 60)} h`), row('Pays', formatMoney(o.pay)));
+            const card = el('button', `sign offer${locked ? ' locked' : ''}`, el('span', 'k', locked ? `Level ${o.level}` : String(i + 1)), el('div', 'tier', `${o.depot.place === 'City' ? 'Denver' : o.depot.place} · ${info?.blurb ?? ''}`), el('div', 'd', o.depot.name), row(`${o.cargo.name} · ${formatPounds(o.cargo.tonnes)}`, TRAILER_NAMES[o.cargo.trailer] ?? ''), row('Distance', `about ${formatMiles(o.metres)}`), row('Deliver within', formatDuration(o.deadline)), row('Pays', formatMoney(o.pay)));
             card.disabled = locked;
             if (!locked)
                 card.addEventListener('click', () => handlers.pick(i));
@@ -185,7 +185,8 @@ export class Hud {
                 this.toastEl.classList.remove('show');
         }
     }
-    update(d, job, metresLeft) {
+    /** `now` is the game clock in seconds, for the delivery due time. */
+    update(d, job, metresLeft, now = 0) {
         this.speed.textContent = String(Math.round(d.kmh));
         this.speed.classList.toggle('over', d.kmh > d.limit + 4);
         this.limit.textContent = String(d.limit);
@@ -207,7 +208,9 @@ export class Hud {
             this.jobDest.textContent = job.depot.name;
             this.jobKm.textContent = formatMiles(metresLeft);
             this.jobCargo.textContent = `${job.cargo.name} · ${formatPounds(job.cargo.tonnes)} · bay ${job.bay}`;
-            this.jobClock.textContent = remaining >= 0 ? `${formatClock(remaining / 60)} h left` : `Late ${formatClock(-remaining / 60)} h`;
+            this.jobClock.textContent = remaining >= 0
+                ? `Due by ${formatTimeOfDay(now + remaining)} · ${formatDuration(remaining)} left`
+                : `Late by ${formatDuration(-remaining)}`;
             this.jobClock.classList.toggle('late', remaining < 0);
         }
     }

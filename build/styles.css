@@ -30,7 +30,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #ead6b6; col
 .limit::before { content: 'SPEED LIMIT'; display: block; font: 800 8px/1.1 Overpass, sans-serif; letter-spacing: .02em; margin: 0 4px 2px; }
 .gear { font: 800 30px/1 Overpass, sans-serif; width: 44px; text-align: center; color: var(--yellow); }
 .gear small { display: block; font: 600 12px Overpass, sans-serif; color: #fff; opacity: .7; }
-.gauges { display: grid; grid-template-columns: auto 120px; gap: 5px 10px; align-items: center; font-size: 13px; }
+.gauges span { white-space: nowrap; }
+.gauges { display: grid; grid-template-columns: max-content 120px; gap: 5px 10px; align-items: center; font-size: 13px; }
 .bar { height: 8px; background: rgba(255, 255, 255, .16); border-radius: 4px; overflow: hidden; }
 .bar i { display: block; height: 100%; width: 0; background: var(--yellow); border-radius: 4px; }
 #rpm i { background: #fff; }

@@ -1,6 +1,6 @@
 import type { Career, Upgrade } from '../core/career';
 import { PLACE_INFO, type Job, type JobOffer } from '../core/jobs';
-import { clamp, formatClock, formatMiles, formatMoney, formatPounds } from '../core/math';
+import { clamp, formatDuration, formatMiles, formatMoney, formatPounds, formatTimeOfDay } from '../core/math';
 import { KEY_HELP } from './input';
 
 type Child = Node | string;
@@ -171,7 +171,7 @@ export class Hud {
         el('div', 'd', o.depot.name),
         row(`${o.cargo.name} · ${formatPounds(o.cargo.tonnes)}`, TRAILER_NAMES[o.cargo.trailer] ?? ''),
         row('Distance', `about ${formatMiles(o.metres)}`),
-        row('Deliver within', `${formatClock(o.deadline / 60)} h`),
+        row('Deliver within', formatDuration(o.deadline)),
         row('Pays', formatMoney(o.pay)));
       card.disabled = locked;
       if (!locked) card.addEventListener('click', () => handlers.pick(i));
@@ -267,7 +267,8 @@ export class Hud {
     }
   }
 
-  update(d: DashReadout, job: Job | null, metresLeft: number): void {
+  /** `now` is the game clock in seconds, for the delivery due time. */
+  update(d: DashReadout, job: Job | null, metresLeft: number, now = 0): void {
     this.speed.textContent = String(Math.round(d.kmh));
     this.speed.classList.toggle('over', d.kmh > d.limit + 4);
     this.limit.textContent = String(d.limit);
@@ -289,7 +290,9 @@ export class Hud {
       this.jobDest.textContent = job.depot.name;
       this.jobKm.textContent = formatMiles(metresLeft);
       this.jobCargo.textContent = `${job.cargo.name} · ${formatPounds(job.cargo.tonnes)} · bay ${job.bay}`;
-      this.jobClock.textContent = remaining >= 0 ? `${formatClock(remaining / 60)} h left` : `Late ${formatClock(-remaining / 60)} h`;
+      this.jobClock.textContent = remaining >= 0
+        ? `Due by ${formatTimeOfDay(now + remaining)} · ${formatDuration(remaining)} left`
+        : `Late by ${formatDuration(-remaining)}`;
       this.jobClock.classList.toggle('late', remaining < 0);
     }
   }

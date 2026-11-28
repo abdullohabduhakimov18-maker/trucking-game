@@ -114,7 +114,11 @@ export function buildDepot(d: Depot, isHub: boolean): THREE.Group {
       ctx.fillText('logistmate.uz HUB', w / 2, hh / 2 + 6);
     } else {
       paintSignPanel(ctx, w, hh, 8, '#13294b');
-      ctx.fillStyle = '#fff'; ctx.font = FONT(900, 70); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      // Shrink long names to fit the board.
+      ctx.font = FONT(900, 70);
+      const size = Math.min(70, (70 * w * 0.9) / ctx.measureText(d.name.toUpperCase()).width);
+      ctx.font = FONT(900, size);
       ctx.fillText(d.name.toUpperCase(), w / 2, hh / 2 + 4);
     }
   });

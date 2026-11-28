@@ -313,16 +313,17 @@ export class Region {
       h = lakeBed + (h - lakeBed) * smoothstep(LAKE.radius, LAKE.radius + 300, dl);
       if (!bed && dl < LAKE.radius) h = Math.max(h, LAKE.level);
     }
+    for (const d of this.depots) {
+      const ox = Math.max(d.lot.x0 - x, 0, x - d.lot.x1), oz = Math.max(d.lot.z0 - z, 0, z - d.lot.z1);
+      h = d.y + (h - d.y) * smoothstep(8, 90, Math.hypot(ox, oz));
+    }
+    // The road corridor comes last so nothing (a depot's levelled ground included) can bury the road.
     const near = this.nearest(x, z, 200);
     if (near) {
       const p = near.road.at(near.t);
       const w = this.corridor(near.road, near.t);
       h = p.y + (h - p.y) * smoothstep(w, w + 90, near.distance);
       if (bed && near.road.onIce(near.t) && near.distance > 7) h = Math.min(h, LAKE.level - 0.6);
-    }
-    for (const d of this.depots) {
-      const ox = Math.max(d.lot.x0 - x, 0, x - d.lot.x1), oz = Math.max(d.lot.z0 - z, 0, z - d.lot.z1);
-      h = d.y + (h - d.y) * smoothstep(8, 90, Math.hypot(ox, oz));
     }
     // The city and its edge are flat at 0.
     return h * smoothstep(20, 260, fromCity);
