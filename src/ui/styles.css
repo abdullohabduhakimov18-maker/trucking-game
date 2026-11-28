@@ -248,3 +248,20 @@ body.touch .upgrade { flex-wrap: wrap; }
 .boardhead .moreloads { margin-left: auto; align-self: center; }
 .pausebtns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 .btn.ghost { background: transparent; color: #fff; border: 2px solid rgba(255, 255, 255, .8); }
+
+/* ------------------------------------------------------------------ minimal speedometer
+   No dashboard card over the road: just the speed and the limit, small and see-through.
+   Fuel, air, damage and the like are announced by prompts when they matter. */
+.dash, body.touch .dash { background: none; border: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+  padding: 0; gap: 8px; bottom: calc(10px + var(--sb, 0px)); border-radius: 0; pointer-events: none; }
+.dash .gauges, .dash .icons, .dash .gear, body.touch .gauges, body.touch .gear { display: none; }
+.spd, body.touch .spd { width: auto; flex-direction: row; align-items: baseline; gap: 4px; }
+.spd b, body.touch .spd b { font-size: 30px; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
+.spd span, body.touch .spd span { font-size: 12px; opacity: .9; text-shadow: 0 1px 3px rgba(0, 0, 0, .7); }
+.limit, body.touch .limit { width: 30px; font-size: 14px; padding: 2px 0 2px; border-width: 2px; outline-width: 1px; opacity: .9; }
+.limit::before, body.touch .limit::before { font-size: 5px; }
+.prompt { bottom: 58px; }
+body.touch .prompt { bottom: calc(52px + var(--sb)); }
+.job .sub { flex-wrap: wrap; row-gap: 2px; }
+.job .sub > * { min-width: 0; }
+body.touch .prompt { font-size: 12px; padding: 5px 10px; max-width: 40vw; background: rgba(255, 204, 0, .88); }
