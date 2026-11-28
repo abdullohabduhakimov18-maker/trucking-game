@@ -3,7 +3,7 @@ import {
   FINAL_DRIVE, GEAR_RATIOS, GRIP_LIMIT, IDLE_RPM, REDLINE_RPM,
   SPEED_LIMITER, TRACTOR_MASS, TRAILER_LENGTH, TRAILER_MASS, WHEELBASE, WHEEL_RADIUS,
 } from '../core/config';
-import { FONT, PaintedTexture, PartBuilder, emissive, halo, standard, wheelParts } from '../core/gfx';
+import { FONT, MAT, PaintedTexture, PartBuilder, emissive, halo, standard, wheelParts } from '../core/gfx';
 import { buildTrailerBody, type TrailerKind } from './trailers';
 import { clamp, wrapAngle } from '../core/math';
 import type { Controls } from '../ui/input';
@@ -43,6 +43,9 @@ function engineTorque(rpm: number): number {
  * The player's tractor unit and articulated trailer, driven freely in world space:
  * drivetrain, air brakes, bicycle-model steering, trailer kinematics and lights.
  */
+/** Windscreen glass seen from the driver's seat: almost clear. */
+const CLEAR_GLASS = new THREE.MeshPhysicalMaterial({ color: 0x9fb4bf, transparent: true, opacity: 0.08, roughness: 0.05, metalness: 0, depthWrite: false });
+
 export class Truck {
   x = 0;
   z = 0;
@@ -98,6 +101,7 @@ export class Truck {
   trailerKind: TrailerKind = 'box';
   private body: THREE.Group | null = null;
   private readonly interior = new THREE.Group();
+  private readonly cabGlass: THREE.Mesh[] = [];
   private readonly gauges = new PaintedTexture(512, 256);
   private readonly wheel = new THREE.Group();
   private gaugeTimer = 0;
@@ -117,7 +121,10 @@ export class Truck {
   private readonly glows = { head: [] as THREE.Sprite[], tail: [] as THREE.Sprite[], left: [] as THREE.Sprite[], right: [] as THREE.Sprite[] };
 
   constructor(scene: THREE.Scene) {
-    this.cab.add(tractorBody(0xa3161a).build());
+    const shell = tractorBody(0xa3161a).build();
+    // The cab's glass, so it can turn clear when you sit inside (see setInterior).
+    shell.traverse((o: THREE.Object3D) => { if (o instanceof THREE.Mesh && o.material === MAT.glass) this.cabGlass.push(o); });
+    this.cab.add(shell);
     for (const [x, z, steered] of TRACTOR_WHEELS) {
       const w = wheelParts(0.53, steered ? 0.38 : 0.6).build();
       const pivot = new THREE.Group();
@@ -480,7 +487,15 @@ export class Truck {
   }
 
   /** Shows the dashboard and steering wheel (cab camera only). */
-  setInterior(visible: boolean): void { this.interior.visible = visible; }
+  /**
+   * Cab view on or off. From inside, the dark tinted glass that looks right from outside would
+   * hide the road, so the windows switch to clear glass with a faint tint and reflection.
+   */
+  setInterior(visible: boolean): void {
+    if (this.interior.visible === visible) return;
+    this.interior.visible = visible;
+    for (const m of this.cabGlass) m.material = visible ? CLEAR_GLASS : MAT.glass;
+  }
 
   private buildInterior(): void {
     const g = this.interior;
