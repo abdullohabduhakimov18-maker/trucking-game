@@ -265,3 +265,6 @@ body.touch .prompt { bottom: calc(52px + var(--sb)); }
 .job .sub { flex-wrap: wrap; row-gap: 2px; }
 .job .sub > * { min-width: 0; }
 body.touch .prompt { font-size: 12px; padding: 5px 10px; max-width: 40vw; background: rgba(255, 204, 0, .88); }
+
+.cruise { font: 800 12px/1 Overpass, sans-serif; color: #111; background: #2fd27a; border-radius: 8px; padding: 5px 8px; letter-spacing: .04em; opacity: .92; }
+.cruise.hidden { display: none; }

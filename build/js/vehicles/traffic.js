@@ -390,6 +390,23 @@ export class Traffic {
             c.mesh.rotation.set(0, c.ph + wrapAngle(c.heading - c.ph) * alpha, 0);
         }
     }
+    /** The nearest vehicle ahead of (x, z) along `heading` within `range` m and about a lane wide: gap and its speed. */
+    ahead(x, z, heading, range) {
+        if (this.dormant)
+            return null;
+        const fx = -Math.sin(heading), fz = -Math.cos(heading);
+        let best = null;
+        for (const c of this.cars) {
+            const rx = c.x - x, rz = c.z - z;
+            const along = rx * fx + rz * fz;
+            if (along <= 0 || along > range || Math.abs(rx * fz - rz * fx) > 2.4)
+                continue;
+            const gap = along - c.length / 2;
+            if (!best || gap < best.gap)
+                best = { gap, speed: c.speed * Math.max(0, Math.cos(c.heading - heading)) };
+        }
+        return best;
+    }
     /** Longest time any car has been held up behind the rig. */
     get impatience() {
         let m = 0;

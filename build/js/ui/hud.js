@@ -49,6 +49,7 @@ export class Hud {
         this.promptEl = el('div', 'prompt');
         this.speed = el('b');
         this.limit = el('div', 'limit');
+        this.cruise = el('div', 'cruise hidden');
         this.gear = el('span');
         this.gearMode = el('small');
         this.rpm = new Meter('rpm');
@@ -78,7 +79,7 @@ export class Hud {
         this.jobSign.append(el('div', 'to', this.jobDest, this.jobKm), el('div', 'sub', this.jobCargo, this.jobClock));
         this.gps.append(this.gpsArrow, el('div', 'body', this.gpsText, this.gpsDist));
         this.status.append(this.statusClock, this.statusPlace, this.statusWeather);
-        const dash = el('div', 'dash', el('div', 'spd', this.speed, el('span', '', 'mph')), this.limit, el('div', 'gear', this.gear, this.gearMode), el('div', 'gauges', el('span', '', 'RPM'), this.rpm.root, this.fuelLabel, this.fuel.root, el('span', '', 'Air'), this.air.root, el('span', '', 'Damage'), this.damage.root), el('div', 'icons', this.icons.left, this.icons.park, this.icons.eb, this.icons.lights, this.icons.right));
+        const dash = el('div', 'dash', el('div', 'spd', this.speed, el('span', '', 'mph')), this.limit, this.cruise, el('div', 'gear', this.gear, this.gearMode), el('div', 'gauges', el('span', '', 'RPM'), this.rpm.root, this.fuelLabel, this.fuel.root, el('span', '', 'Air'), this.air.root, el('span', '', 'Damage'), this.damage.root), el('div', 'icons', this.icons.left, this.icons.park, this.icons.eb, this.icons.lights, this.icons.right));
         const help = el('div', 'help', 'Press ', kbd('F1'), ' for controls');
         this.helpCard = el('div', 'overlay hidden', el('div', 'sign res keycard', el('h2', '', 'Controls'), ...KEY_HELP.map(([k, v]) => el('div', 'row', el('span', '', v), el('b', '', k))), el('p', 'small', 'Press F1 or Esc to close')));
         const rotate = el('div', 'rotate', el('div', 'phone'), el('p', '', 'Turn your phone sideways to drive'));
@@ -191,6 +192,12 @@ export class Hud {
             if (this.toastTimer <= 0)
                 this.toastEl.classList.remove('show');
         }
+    }
+    /** The driving-assist badge by the speedometer: '' hides it. */
+    setCruise(text) {
+        if (this.cruise.textContent !== text)
+            this.cruise.textContent = text;
+        this.cruise.classList.toggle('hidden', !text);
     }
     /** `now` is the game clock in seconds, for the delivery due time. */
     update(d, job, metresLeft, now = 0) {

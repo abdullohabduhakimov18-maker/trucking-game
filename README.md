@@ -15,6 +15,16 @@ A scaled-down version of the real country around Denver (about 1:25), with inter
 
 The South Platte, Arkansas and Colorado rivers and their creeks cut valleys that the highways cross on bridges (the longest over 500 m), with railings you can't drive through. Every destination is a fenced depot with a warehouse and numbered bays. "Welcome to …" signs mark the state lines.
 
+## Driving assist
+
+Press **K** (⏩ on a phone) to cycle through the modes:
+
+1. **Cruise:** holds your current speed. Hold the gas to go faster, and the new speed sticks when you let go.
+2. **Follow limit:** tracks the posted speed limit.
+3. **Autopilot:** on highways it also steers in the right-hand lane.
+
+All modes slow for traffic ahead, for bends and (in town) for red lights. Braking turns assist off. Autopilot hands back the steering before junctions, towns, truck stops and the ice, or as soon as you steer yourself.
+
 ## Fuel
 
 The tanks hold 200 gallons. The gauge shows gallons and the miles they will last at your recent rate of use. When fuel is low the game names the nearest truck stop. To refuel, stop beside a pump at a truck stop (red squares on the map) and hold **F** (⛽ on a phone). You pay the station's price per gallon. If you run dry, press **R** for roadside delivery of 40 gallons ($350).
@@ -61,6 +71,8 @@ Hold the phone sideways. Drag the steering wheel at the bottom left, or tap **Ti
 | − / = | Volume |
 | 1–0 | Take a load from the job board |
 | F | Hold at a pump to refuel |
+| K | Driving assist: cruise → follow the speed limit → autopilot (highways) → off |
+| J (twice) | Drop this load and choose another |
 | Enter | Skip the intro |
 | F1 | All controls |
 

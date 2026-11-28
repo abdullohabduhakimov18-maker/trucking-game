@@ -25,6 +25,7 @@ const ACTIONS = [
     { id: 'cam', label: '🎥', key: 'KeyC', title: 'Camera' },
     { id: 'recover', label: '↺', key: 'KeyR', title: 'Recover onto the road' },
     { id: 'switch', label: '📋', key: 'KeyJ', title: 'Choose another load' },
+    { id: 'cruise', label: '⏩', key: 'KeyK', title: 'Cruise, speed limit, autopilot' },
     { id: 'pause', label: 'II', key: 'KeyP', title: 'Pause' },
 ];
 /**
@@ -203,5 +204,6 @@ export class TouchControls {
         set('park', state.park);
         set('eb', state.eb);
         set('lights', state.lights > 0);
+        set('cruise', !!state.cruise);
     }
 }

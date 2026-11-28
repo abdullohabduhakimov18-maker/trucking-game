@@ -163,6 +163,21 @@ export class RoadTraffic {
     for (const c of this.cars) if (c.wreck && c.road && c.wreck.steaming > 0) yield c;
   }
 
+  /** The nearest vehicle ahead of (x, z) along `heading` within `range` m and about a lane wide: gap and its speed. */
+  ahead(x: number, z: number, heading: number, range: number): { gap: number; speed: number } | null {
+    const fx = -Math.sin(heading), fz = -Math.cos(heading);
+    let best: { gap: number; speed: number } | null = null;
+    for (const c of this.cars) {
+      if (!c.road) continue;
+      const rx = c.x - x, rz = c.z - z;
+      const along = rx * fx + rz * fz;
+      if (along <= 0 || along > range || Math.abs(rx * fz - rz * fx) > 2.4) continue;
+      const gap = along - c.length / 2;
+      if (!best || gap < best.gap) best = { gap, speed: c.speed * Math.max(0, Math.cos(c.heading - heading)) };
+    }
+    return best;
+  }
+
   sync(alpha: number, night: number): void {
     for (const c of this.cars) {
       if (!c.road) continue;

@@ -117,6 +117,10 @@ export class Game {
   private readonly mirrorView = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
 
   private frame = 0;
+  /** Driving assist: off, cruise at a set speed, follow the speed limit, or autopilot on highways. */
+  private assist: 'off' | 'cruise' | 'limit' | 'auto' = 'off';
+  private cruiseSpeed = 0;
+  private throttleHeld = false;
   /** Until when a second J press drops the load. */
   private switchArmed = 0;
   private hitCooldown = 0;
@@ -409,6 +413,7 @@ export class Game {
       case 'KeyZ': if (!tr.automatic && !tr.shiftDown()) this.hud.toast('Engine would over-rev', 1); break;
       case 'KeyL': tr.lights = (tr.lights + 1) % 3; this.hud.toast(['Lights off', 'Dipped headlights', 'Main beam'][tr.lights], 1); break;
       case 'KeyR': this.recover(); break;
+      case 'KeyK': this.cycleAssist(); break;
       case 'KeyJ':
         // Twice within three seconds, so a stray key press doesn't throw the load away.
         if (performance.now() < this.switchArmed) this.chooseAnotherLoad();
@@ -549,6 +554,7 @@ export class Game {
     this.simTime += dt;
     const before = { x: tr.x, z: tr.z, heading: tr.heading };
     const fuelBefore = tr.fuel;
+    controls = this.applyAssist(controls);
     tr.step(dt, controls, {
       tonnes: job.cargo.tonnes, grip: this.grip(), height: this.height,
       onSlide: this.onSlide, onWarning: this.onWarning,
@@ -615,6 +621,106 @@ export class Game {
         if (Math.abs(tr.speed) > 2 && c.speed > 3) this.fine('crash', 'Caused a collision', 250, 6);
       }
     }
+  }
+
+  /** K: off → cruise at the current speed → follow the speed limit → autopilot (highways) → off. */
+  private cycleAssist(): void {
+    const tr = this.truck;
+    const next = ({ off: 'cruise', cruise: 'limit', limit: 'auto', auto: 'off' } as const)[this.assist];
+    if (next === 'auto' && !this.autopilotHere()) {
+      this.assist = 'off';
+      this.hud.toast('Autopilot works on highways only: driving assist off', 2.2);
+      return;
+    }
+    this.assist = next;
+    if (next === 'cruise') this.cruiseSpeed = Math.max(Math.abs(tr.speed), 4.5);
+    if (next !== 'off' && tr.parkingBrake) tr.parkingBrake = false;
+    this.hud.toast(next === 'off' ? 'Driving assist off' : next === 'cruise' ? `Cruise control: ${Math.round(this.cruiseSpeed * 2.23694)} mph` : next === 'limit' ? 'Following the speed limit' : 'Autopilot: keeping the lane and the limit', 1.8);
+  }
+
+  /** Autopilot needs a highway under the wheels: not in town, a yard, a truck stop or on the ice. */
+  private autopilotHere(): boolean {
+    const tr = this.truck;
+    if (this.inCity(tr.x, tr.z, 40) || this.depotAt(tr.x, tr.z) || this.region.stationAt(tr.x, tr.z) || this.region.onIce(tr.x, tr.z)) return false;
+    const near = this.region.nearest(tr.x, tr.z, 8);
+    return !!near && !near.road.section(near.t);
+  }
+
+  /**
+   * Driving assist. Gas and brake are worked for you to hold the set speed (or the posted limit),
+   * slowing for traffic ahead, for bends and for red lights. Braking cancels it; holding the gas
+   * overrides it and sets a new cruise speed when let go. Autopilot also steers along the right
+   * lane, handing back before junctions, towns and when you turn the wheel yourself.
+   */
+  private applyAssist(c: Controls): Controls {
+    if (this.assist === 'off') return c;
+    const tr = this.truck;
+    if (c.brake) { this.assist = 'off'; this.hud.toast('Driving assist off', 1.2); return c; }
+    if (tr.reverse || tr.fuel <= 0) return c;
+    const out: Controls = { ...c };
+    // Steering.
+    if (this.assist === 'auto') {
+      const driverSteers = c.left || c.right || (c.steer !== undefined && Math.abs(c.steer) > 0.2);
+      const near = this.region.nearest(tr.x, tr.z, 12);
+      let reason = driverSteers ? 'you are steering' : !near || !this.autopilotHere() ? 'off the highway' : '';
+      if (near && !reason) {
+        const p = near.road.at(near.t);
+        const dir = Math.cos(wrapAngle(tr.heading - p.heading)) >= 0 ? 1 : -1;
+        const toEnd = dir > 0 ? near.road.length - near.t : near.t;
+        const ahead = near.road.section(near.t + dir * 150);
+        if (toEnd < 160) reason = 'junction ahead';
+        else if (ahead) reason = `${ahead.name ?? 'town'} ahead`;
+        else {
+          const look = 10 + Math.abs(tr.speed) * 1.1;
+          const q = near.road.at(near.t + dir * look);
+          const h = dir > 0 ? q.heading : q.heading + Math.PI;
+          const tx = q.x + Math.cos(h) * ROAD_LANE / 2, tz = q.z - Math.sin(h) * ROAD_LANE / 2;
+          const err = wrapAngle(Math.atan2(-(tx - tr.x), -(tz - tr.z)) - tr.heading);
+          out.steer = Math.max(-1, Math.min(1, -err * 2.4));
+          out.left = out.right = false;
+        }
+      }
+      if (reason) {
+        this.assist = 'limit';
+        this.hud.toast(`Autopilot off: ${reason}. Still following the limit`, 2.4);
+      }
+    }
+    // Speed.
+    if (c.throttle) { this.throttleHeld = true; return out; }
+    if (this.throttleHeld) {
+      this.throttleHeld = false;
+      if (this.assist === 'cruise') { this.cruiseSpeed = Math.abs(tr.speed); this.hud.toast(`Cruise set: ${Math.round(this.cruiseSpeed * 2.23694)} mph`, 1.2); }
+    }
+    let target = this.assist === 'cruise' ? this.cruiseSpeed : this.limit(tr.x, tr.z) * 0.44704;
+    const v = Math.abs(tr.speed);
+    // Traffic ahead: keep a two-second gap.
+    const lead = [this.traffic.ahead(tr.x, tr.z, tr.heading, 90), this.roadTraffic.ahead(tr.x, tr.z, tr.heading, 90)]
+      .filter((a): a is { gap: number; speed: number } => !!a).sort((a, b) => a.gap - b.gap)[0];
+    if (lead) {
+      const gap = lead.gap - 3.5, safe = 8 + v * 2;
+      if (gap < safe) target = Math.min(target, lead.speed - (safe - gap) * 0.35);
+    }
+    // Bends: no faster than the tyres can take, with margin.
+    if (!this.inCity(tr.x, tr.z, 10)) {
+      const near = this.region.nearest(tr.x, tr.z, 12);
+      if (near) {
+        const p = near.road.at(near.t);
+        const dir = Math.cos(wrapAngle(tr.heading - p.heading)) >= 0 ? 1 : -1;
+        const bend = Math.abs(wrapAngle(near.road.at(near.t + dir * 70).heading - p.heading));
+        if (bend > 0.05) target = Math.min(target, Math.sqrt((2.6 * this.grip() * 70) / bend));
+      }
+    } else {
+      // Red and amber lights.
+      const loc = this.city.locate(tr.x, tr.z, tr.heading);
+      if (loc.kind === 'segment' && signalAt(loc.node.i, loc.node.j, axisOf(loc.dir), this.traffic.time) !== 'green') {
+        const toLine = loc.distance - STOP_LINE - 3.5;
+        if (toLine > -2 && toLine < 80) target = Math.min(target, Math.sqrt(Math.max(0, toLine) * 2 * 2.2));
+      }
+    }
+    out.throttle = v < target - 0.25;
+    // Brake firmly only when well over; never at a standstill (holding the brake stopped selects reverse).
+    out.brake = v > 1 && v > target + 2.5;
+    return out;
   }
 
   /** Bridge parapets keep the rig on the deck. */
@@ -844,8 +950,9 @@ export class Game {
     }, job, g?.remaining ?? 0, this.env.seconds);
     this.touchControls?.sync({
       left: tr.indicator === 'left', right: tr.indicator === 'right', hazard: tr.indicator === 'hazard',
-      park: tr.parkingBrake, eb: tr.engineBrake, lights: tr.lights,
+      park: tr.parkingBrake, eb: tr.engineBrake, lights: tr.lights, cruise: this.assist !== 'off',
     });
+    this.hud.setCruise(this.assist === 'off' ? '' : this.assist === 'cruise' ? `CRUISE ${Math.round(this.cruiseSpeed * 2.23694)}` : this.assist === 'limit' ? 'FOLLOW LIMIT' : 'AUTOPILOT');
     if (g) {
       const d = g.distance;
       this.hud.setGps(g.arrow, g.text, d < 5 ? '' : formatMiles(d));

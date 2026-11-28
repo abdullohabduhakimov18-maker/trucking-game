@@ -69,6 +69,7 @@ export class Hud {
   private readonly promptEl = el('div', 'prompt');
   private readonly speed = el('b');
   private readonly limit = el('div', 'limit');
+  private readonly cruise = el('div', 'cruise hidden');
   private readonly gear = el('span');
   private readonly gearMode = el('small');
   private readonly rpm = new Meter('rpm');
@@ -109,6 +110,7 @@ export class Hud {
     const dash = el('div', 'dash',
       el('div', 'spd', this.speed, el('span', '', 'mph')),
       this.limit,
+      this.cruise,
       el('div', 'gear', this.gear, this.gearMode),
       el('div', 'gauges',
         el('span', '', 'RPM'), this.rpm.root, this.fuelLabel, this.fuel.root,
@@ -275,6 +277,12 @@ export class Hud {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.toastEl.classList.remove('show');
     }
+  }
+
+  /** The driving-assist badge by the speedometer: '' hides it. */
+  setCruise(text: string): void {
+    if (this.cruise.textContent !== text) this.cruise.textContent = text;
+    this.cruise.classList.toggle('hidden', !text);
   }
 
   /** `now` is the game clock in seconds, for the delivery due time. */
