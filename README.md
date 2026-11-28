@@ -26,6 +26,10 @@ npm run dev        # local dev server with hot reload
 npm run build      # type-check, then a production build in dist/
 ```
 
+## On a phone
+
+Hold the phone sideways. Drag the steering wheel at the bottom left, or tap **Tilt** to steer by turning the phone like a wheel. Hold **GAS** and **BRAKE** at the bottom right; hold BRAKE when stopped to reverse. The buttons along the top are signals, hazards, parking brake, engine brake, lights, horn, camera, recover and pause. The game goes full screen where the browser allows it, uses lighter graphics, and the phone buzzes on a crash.
+
 ## Controls
 
 | Key | Action |
@@ -96,7 +100,8 @@ src/
   ui/
     hud.ts, styles.css  on-screen display, intro, job board, garage, results
     minimap.ts          heading-up GPS map (zooms out on country roads)
-    input.ts            keyboard and touch
+    input.ts            keyboard and analogue input
+    touch.ts            phone controls: steering wheel or tilt, pedals, buttons
     audio.ts            engine (sampled combustion pulses), turbo, engine brake, horn, indicators, air brakes, rain
 ```
 

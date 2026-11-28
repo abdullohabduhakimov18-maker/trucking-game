@@ -13,6 +13,7 @@ export class Input {
         this.held = new Set();
         this.touch = new Set();
         this.pressHandlers = [];
+        this.analogSteer = null;
         this.isTouchDevice = matchMedia('(pointer: coarse)').matches;
         addEventListener('keydown', (e) => {
             if (CAPTURED.has(e.code))
@@ -35,6 +36,10 @@ export class Input {
         el.addEventListener('pointercancel', up);
         el.addEventListener('pointerleave', up);
     }
+    setSteer(value) { this.analogSteer = value; }
+    /** Runs the same actions as a key press (used by on-screen buttons). */
+    press(code) { for (const h of this.pressHandlers)
+        h(code); }
     read() {
         const any = (k) => BINDINGS[k].some((code) => this.held.has(code));
         return {
@@ -42,7 +47,8 @@ export class Input {
             brake: any('brake') || this.touch.has('brake'),
             left: any('left') || this.touch.has('left'),
             right: any('right') || this.touch.has('right'),
-            horn: any('horn'),
+            horn: any('horn') || this.touch.has('horn'),
+            steer: this.analogSteer ?? undefined,
         };
     }
 }

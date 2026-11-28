@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { CITY_HALF } from '../core/city';
+import { MOBILE } from '../core/config';
 import { PaintedTexture, normalMapFromHeight, tileNoise } from '../core/gfx';
 import { fbm, smoothstep } from '../core/noise';
 import { LAKE, ROAD_HALF_WIDTH, type Region } from '../core/region';
 
 const SIZE = 3600;
-const CELLS = 240;
+const CELLS = MOBILE ? 150 : 240;
 const STEP = SIZE / CELLS;
 const VERTS = (CELLS + 1) ** 2;
 const ROWS_PER_FRAME = 6;

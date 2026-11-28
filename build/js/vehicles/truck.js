@@ -346,8 +346,10 @@ export class Truck {
         if (this.fuel > 0)
             this.fuel = Math.max(0, this.fuel - dt * (0.008 + this.throttle * (engineRpm / 1500) * 0.05 * (mass / 25000)));
         // Steering: the wheel turns at a steady rate and self-centres; lock reduces with speed.
-        const steerInput = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-        const steerRate = steerInput ? 1.5 : 2.4;
+        const analog = input.steer !== undefined;
+        const steerInput = analog ? input.steer : (input.right ? 1 : 0) - (input.left ? 1 : 0);
+        // A touch wheel or tilt says exactly where the wheel is: follow it briskly.
+        const steerRate = analog ? 2.6 : steerInput ? 1.5 : 2.4;
         this.steer += clamp(steerInput - this.steer, -steerRate * dt, steerRate * dt);
         const lock = 0.68 / (1 + Math.abs(this.speed) * 0.09);
         // Positive steer turns right, which lowers the heading.

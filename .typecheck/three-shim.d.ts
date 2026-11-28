@@ -16,7 +16,7 @@ declare module 'three' {
   export class Material extends Base {} export class MeshLambertMaterial extends Material {} export class MeshPhongMaterial extends Material {} export class MeshBasicMaterial extends Material {}
   export class MeshStandardMaterial extends Material {} export class MeshPhysicalMaterial extends MeshStandardMaterial {} export class SpriteMaterial extends Material {} export class PointsMaterial extends Material {} export class LineBasicMaterial extends Material {}
   export const MathUtils: any;
-  export const SRGBColorSpace: any, PCFSoftShadowMap: any, RepeatWrapping: any, ClampToEdgeWrapping: any, DoubleSide: any, ACESFilmicToneMapping: any, HalfFloatType: any, AdditiveBlending: any;
+  export const SRGBColorSpace: any, PCFSoftShadowMap: any, PCFShadowMap: any, RepeatWrapping: any, ClampToEdgeWrapping: any, DoubleSide: any, ACESFilmicToneMapping: any, HalfFloatType: any, AdditiveBlending: any;
 }
 declare module 'three/addons/objects/Sky.js' { import { Mesh } from 'three'; export class Sky extends Mesh {} }
 declare module 'three/addons/utils/BufferGeometryUtils.js' { import { BufferGeometry } from 'three'; export function mergeGeometries(g: BufferGeometry[], groups?: boolean): BufferGeometry | null; }

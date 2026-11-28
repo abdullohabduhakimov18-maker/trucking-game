@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
+import { MOBILE } from '../core/config.js';
 import { Environment } from '../core/environment.js';
 import { MAT, PaintedTexture, setWetness } from '../core/gfx.js';
 import { fbm, smoothstep } from '../core/noise.js';
@@ -40,7 +41,7 @@ export class Atmosphere {
         scene.fog = this.fog;
         this.sun = new THREE.DirectionalLight(0xfff1dd, 3.4);
         this.sun.castShadow = true;
-        this.sun.shadow.mapSize.set(2048, 2048);
+        this.sun.shadow.mapSize.set(MOBILE ? 1024 : 2048, MOBILE ? 1024 : 2048);
         const cam = this.sun.shadow.camera;
         cam.left = -60;
         cam.right = 60;

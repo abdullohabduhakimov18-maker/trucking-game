@@ -34,4 +34,7 @@ export const FUEL_PRICE_PER_PERCENT = 1.8;
 export const TIME_SCALE = 12;
 
 /** Simulation runs at a fixed rate so driving speed never depends on frame rate. */
+/** Phones and tablets: lighter rendering and touch controls. */
+export const MOBILE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
 export const SIM_HZ = 120;

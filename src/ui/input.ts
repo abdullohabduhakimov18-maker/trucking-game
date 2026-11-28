@@ -5,9 +5,13 @@ export interface Controls {
   left: boolean;
   right: boolean;
   horn: boolean;
+  /** Analogue steering from a touch wheel or phone tilt, -1 (left) to 1 (right), when in use. */
+  steer?: number;
 }
 
-const BINDINGS: Record<keyof Controls, readonly string[]> = {
+type Bound = Exclude<keyof Controls, 'steer'>;
+
+const BINDINGS: Record<Bound, readonly string[]> = {
   throttle: ['KeyW', 'ArrowUp'],
   brake: ['KeyS', 'ArrowDown'],
   left: ['KeyA', 'ArrowLeft'],
@@ -18,13 +22,14 @@ const BINDINGS: Record<keyof Controls, readonly string[]> = {
 /** Keys whose browser default (scrolling, focus moves) must not fire while driving. */
 const CAPTURED = new Set([...Object.values(BINDINGS).flat(), 'Space', 'Tab', 'ShiftLeft', 'ShiftRight']);
 
-type TouchControl = 'throttle' | 'brake' | 'left' | 'right';
+type TouchControl = 'throttle' | 'brake' | 'left' | 'right' | 'horn';
 
 /** Keyboard (W A S D or arrows) plus on-screen touch buttons. */
 export class Input {
   private readonly held = new Set<string>();
   private readonly touch = new Set<TouchControl>();
   private readonly pressHandlers: Array<(code: string) => void> = [];
+  private analogSteer: number | null = null;
   readonly isTouchDevice = matchMedia('(pointer: coarse)').matches;
 
   constructor() {
@@ -49,14 +54,20 @@ export class Input {
     el.addEventListener('pointerleave', up);
   }
 
+  setSteer(value: number | null): void { this.analogSteer = value; }
+
+  /** Runs the same actions as a key press (used by on-screen buttons). */
+  press(code: string): void { for (const h of this.pressHandlers) h(code); }
+
   read(): Controls {
-    const any = (k: keyof Controls) => BINDINGS[k].some((code) => this.held.has(code));
+    const any = (k: Bound) => BINDINGS[k].some((code) => this.held.has(code));
     return {
       throttle: any('throttle') || this.touch.has('throttle'),
       brake: any('brake') || this.touch.has('brake'),
       left: any('left') || this.touch.has('left'),
       right: any('right') || this.touch.has('right'),
-      horn: any('horn'),
+      horn: any('horn') || this.touch.has('horn'),
+      steer: this.analogSteer ?? undefined,
     };
   }
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   CITY_HALF, City, DIR_VEC, LINES, axisOf, headingOf, lineAt, nodePos, rightOf, signalAt, step, streetName, type Dir, type Rect,
 } from './core/city';
-import { CITY_LIMIT, CURB_HEIGHT, LANE_W, PITCH, ROAD_HALF, SIM_HZ, STOP_LINE, TIME_SCALE } from './core/config';
+import { CITY_LIMIT, CURB_HEIGHT, MOBILE, LANE_W, PITCH, ROAD_HALF, SIM_HZ, STOP_LINE, TIME_SCALE } from './core/config';
 import { Career } from './core/career';
 import { rigInBay, type Depot } from './core/depot';
 import { Environment } from './core/environment';
@@ -16,6 +16,7 @@ import { EngineAudio } from './ui/audio';
 import { Hud } from './ui/hud';
 import { Input, type Controls } from './ui/input';
 import { Minimap } from './ui/minimap';
+import { TouchControls } from './ui/touch';
 import { RoadTraffic } from './vehicles/roadTraffic';
 import { Traffic } from './vehicles/traffic';
 import { Truck } from './vehicles/truck';
@@ -49,6 +50,7 @@ export class Game {
   private readonly audio = new EngineAudio();
   private readonly hud: Hud;
   private readonly minimap: Minimap;
+  private readonly touchControls: TouchControls | null = null;
   private readonly env = new Environment();
   private readonly city = new City();
   private readonly region = new Region();
@@ -99,7 +101,7 @@ export class Game {
   private readonly lookAt = new THREE.Vector3();
   private shake = 0;
   private clock = 0;
-  private mirrorsOn = true;
+  private mirrorsOn = !MOBILE;
   private readonly mirrors: Mirror[];
   private readonly mirrorView = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
 
@@ -108,15 +110,15 @@ export class Game {
   private hudTimer = 0;
   private accumulator = 0;
   private lastFrame = performance.now();
-  private pixelRatio = Math.min(devicePixelRatio || 1, 2);
+  private pixelRatio = Math.min(devicePixelRatio || 1, MOBILE ? 1.5 : 2);
   private frameTimes: number[] = [];
   private sinceResize = 0;
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !MOBILE || (devicePixelRatio || 1) < 2, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.62;
@@ -138,18 +140,17 @@ export class Game {
     const start = this.here.start;
     this.truck.place(start.x, start.z, start.heading);
     this.applyCareer();
-    this.traffic = new Traffic(this.scene);
+    this.traffic = new Traffic(this.scene, MOBILE ? 20 : 34);
     this.traffic.reset(start.x, start.z);
-    this.roadTraffic = new RoadTraffic(this.scene, this.region);
+    this.roadTraffic = new RoadTraffic(this.scene, this.region, MOBILE ? 10 : 16);
     this.mirrors = ([-1, 1] as const).map((side) => this.makeMirror(side));
 
     this.hud = new Hud(uiRoot, this.input.isTouchDevice, () => this.setPaused(false));
     this.minimap = new Minimap(this.hud.minimap, this.city, this.region);
-    const unlock = () => this.audio.unlock();
-    this.input.bindTouchButton(this.hud.touch.left, 'left', unlock);
-    this.input.bindTouchButton(this.hud.touch.right, 'right', unlock);
-    this.input.bindTouchButton(this.hud.touch.brake, 'brake', unlock);
-    this.input.bindTouchButton(this.hud.touch.throttle, 'throttle', unlock);
+    if (this.input.isTouchDevice) {
+      this.touchControls = new TouchControls(this.input, (code) => this.input.press(code), () => this.audio.unlock());
+      uiRoot.append(this.touchControls.root);
+    }
     this.input.onPress((code) => this.onKey(code));
     this.hud.onIntroStart(() => this.endIntro());
 
@@ -436,7 +437,11 @@ export class Game {
   private hit(damage: number, message: string): void {
     this.truck.damage = Math.min(100, this.truck.damage + damage);
     this.shake = Math.min(1, this.shake + damage * 0.06);
-    if (this.hitCooldown <= 0 && damage > 0.6) { this.hud.toast(message); this.hitCooldown = 1.4; }
+    if (this.hitCooldown <= 0 && damage > 0.6) {
+      this.hud.toast(message);
+      this.hitCooldown = 1.4;
+      navigator.vibrate?.(Math.min(400, 60 + damage * 25)); // a jolt through the phone
+    }
   }
 
   private update(dt: number): void {
@@ -671,6 +676,10 @@ export class Game {
       indicatorRight: tr.blinkOn && (tr.indicator === 'right' || tr.indicator === 'hazard'),
       parkingBrake: tr.parkingBrake, engineBrake: tr.engineBrake, lights: tr.lights,
     }, job, g?.remaining ?? 0);
+    this.touchControls?.sync({
+      left: tr.indicator === 'left', right: tr.indicator === 'right', hazard: tr.indicator === 'hazard',
+      park: tr.parkingBrake, eb: tr.engineBrake, lights: tr.lights,
+    });
     if (g) {
       const d = g.distance;
       this.hud.setGps(g.arrow, g.text, d < 5 ? '' : formatMiles(d));
@@ -683,14 +692,17 @@ export class Game {
     this.minimap.draw(p.x, p.z, p.heading, g?.route ?? [], bay ? { x: bay.x, z: bay.z } : null);
   }
 
+  /** A control's name as the player sees it: the key, or the on-screen button on a phone. */
+  private key(keyName: string, button: string): string { return this.touchControls ? `${button} button` : keyName; }
+
   /** Context prompts, most important first. */
   private feedback(controls: Controls): void {
     const tr = this.truck, job = this.job;
     if (!job) return;
     const say = (text: string) => this.hud.prompt(text);
-    if (tr.parkingBrake && controls.throttle) return say('Release the parking brake: Space');
+    if (tr.parkingBrake && controls.throttle) return say(`Release the parking brake: ${this.key('Space', 'P')}`);
     if (tr.air < 5.5) return say(`Low air pressure ${tr.air.toFixed(1)} bar: ease off the brakes`);
-    if (this.inBay()) return say(Math.abs(tr.speed) > 0.2 ? `In bay ${job.bay}: stop` : 'Apply the parking brake (Space) to deliver');
+    if (this.inBay()) return say(Math.abs(tr.speed) > 0.2 ? `In bay ${job.bay}: stop` : `Apply the parking brake (${this.key('Space', 'P')}) to deliver`);
     const yard = this.depotAt(tr.x, tr.z);
     if (yard === job.depot) return say(`Line the whole rig up inside bay ${job.bay} (forwards or reversing), then stop`);
     if (this.wrongSideTime > 1) return say('Keep to the right-hand side of the road');
@@ -707,14 +719,14 @@ export class Game {
       } else if (!this.career.data.winterTyres && this.region.snow(tr.x, tr.z, tr.y) > 0.5 && tr.kmh > 25) {
         return say('Snow on the road: take it slowly (winter tyres are in the garage)');
       }
-      if (tr.pitch < -0.05 && tr.speed > 8 && !tr.engineBrake) return say('Steep descent: switch the engine brake on (B)');
+      if (tr.pitch < -0.05 && tr.speed > 8 && !tr.engineBrake) return say(`Steep descent: switch the engine brake on (${this.key('B', 'EB')})`);
     }
     if (this.guide && this.guide.distance < 120 && (this.guide.arrow === 'left' || this.guide.arrow === 'right')) {
       const dir = this.guide.arrow;
-      if (this.simTime - this.lastIndicated[dir] > 1) return say(`Signal ${dir} (${dir === 'left' ? 'Q' : 'E'}) before you turn, and swing wide with the trailer`);
+      if (this.simTime - this.lastIndicated[dir] > 1) return say(`Signal ${dir} (${dir === 'left' ? this.key('Q', '◀') : this.key('E', '▶')}) before you turn, and swing wide with the trailer`);
     }
     if (tr.fuel < 10) return say('Fuel is low');
-    if (this.env.darkness > 0.5 && tr.lights === 0) return say('It is dark: switch your headlights on (L)');
+    if (this.env.darkness > 0.5 && tr.lights === 0) return say(`It is dark: switch your headlights on (${this.key('L', '💡')})`);
     if (this.traffic.impatience > 6) return say('Traffic is queuing behind you');
     say('');
   }
@@ -774,9 +786,9 @@ export class Game {
     const sorted = [...this.frameTimes].sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
     this.frameTimes = [];
-    const max = Math.min(devicePixelRatio || 1, 2);
+    const max = Math.min(devicePixelRatio || 1, MOBILE ? 1.5 : 2);
     let next = this.pixelRatio;
-    if (median > 1 / 40) next = Math.max(0.6, this.pixelRatio - 0.2);
+    if (median > 1 / (MOBILE ? 32 : 40)) next = Math.max(0.6, this.pixelRatio - 0.2);
     else if (median < 1 / 75 && this.sinceResize > 15) next = Math.min(max, this.pixelRatio + 0.1);
     if (Math.abs(next - this.pixelRatio) > 0.01) {
       this.sinceResize = 0;
