@@ -156,27 +156,27 @@ export class Truck {
     // logistmate.uz panels on both cab doors.
     const doorMat = new THREE.MeshStandardMaterial({ map: this.doorTex.texture, roughness: 0.35, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -2 });
     for (const side of [-1, 1]) {
-      const door = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.48), doorMat);
-      door.position.set(side * 1.285, 1.95, -1.95);
+      const door = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.38), doorMat);
+      door.position.set(side * 1.285, 1.8, -2.1);
       door.rotation.y = side * Math.PI / 2;
       this.cab.add(door);
     }
     for (const [side, mat] of [[-1, this.indicatorMats.left], [1, this.indicatorMats.right]] as const) {
-      lamp(this.cab, mat, 0.16, 0.13, side * 1.21, 1.27, -3.15);
+      lamp(this.cab, mat, 0.14, 0.12, side * 1.2, 1.42, -5.52);
       const repeater = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.16), mat);
-      repeater.position.set(side * 1.27, 1.6, -1.6);
+      repeater.position.set(side * 1.27, 1.6, -2.95);
       this.cab.add(repeater);
       lamp(this.trailer, mat, 0.16, 0.15, side * 1.18, 1.05, TRAILER_REAR_Z + 0.08);
       lamp(this.trailer, this.reverseMat, 0.14, 0.12, side * 0.62, 1.05, TRAILER_REAR_Z + 0.08);
       // Halos so lamps read as light sources, especially after dark.
-      const head = halo(0xfff1dc, 1.6); head.position.set(side * 0.92, 1.27, -3.3); this.cab.add(head); this.glows.head.push(head);
+      const head = halo(0xfff1dc, 1.6); head.position.set(side * 1.0, 1.42, -5.65); this.cab.add(head); this.glows.head.push(head);
       const tail = halo(0xff2a1a, 1.1); tail.position.set(side * 0.95, 1.05, TRAILER_REAR_Z + 0.2); this.trailer.add(tail); this.glows.tail.push(tail);
-      const front = halo(0xffa31a, 1.0); front.position.set(side * 1.21, 1.27, -3.3); this.cab.add(front);
+      const front = halo(0xffa31a, 1.0); front.position.set(side * 1.2, 1.42, -5.65); this.cab.add(front);
       const rear = halo(0xffa31a, 0.9); rear.position.set(side * 1.18, 1.05, TRAILER_REAR_Z + 0.2); this.trailer.add(rear);
       (side < 0 ? this.glows.left : this.glows.right).push(front, rear);
-      lamp(this.cab, this.headLens, 0.48, 0.18, side * 0.92, 1.27, -3.16);
+      lamp(this.cab, this.headLens, 0.4, 0.2, side * 1.0, 1.42, -5.54);
       const beam = new THREE.SpotLight(0xfff1dc, 0, 140, 0.42, 0.55, 1.6);
-      beam.position.set(side * 0.92, 1.3, -3.2);
+      beam.position.set(side * 1.0, 1.45, -5.6);
       beam.target.position.set(side * 1.5, 0, -40);
       this.cab.add(beam, beam.target);
       this.beams.push(beam);
@@ -266,7 +266,8 @@ export class Truck {
   bodyCircles(): Array<{ x: number; z: number }> {
     const out: Array<{ x: number; z: number }> = [];
     const fx = -Math.sin(this.heading), fz = -Math.cos(this.heading);
-    for (const s of [2.1, 0.3, -1.4]) out.push({ x: this.x + fx * s, z: this.z + fz * s });
+    // Long-hood tractor: from the bumper back over the sleeper.
+    for (const s of [4.4, 2.6, 0.8, -1.0]) out.push({ x: this.x + fx * s, z: this.z + fz * s });
     const hx = this.x - fx * HITCH, hz = this.z - fz * HITCH;
     const tx = Math.sin(this.trailerHeading), tz = Math.cos(this.trailerHeading);
     for (let d = 0.8; d <= TRAILER_BOX - 1; d += 2.1) out.push({ x: hx + tx * d, z: hz + tz * d });
@@ -355,7 +356,7 @@ export class Truck {
     // A touch wheel or tilt says exactly where the wheel is: follow it briskly.
     const steerRate = analog ? 5 : steerInput ? 1.5 : 2.4;
     this.steer += clamp(steerInput - this.steer, -steerRate * dt, steerRate * dt);
-    const lock = 0.68 / (1 + Math.abs(this.speed) * 0.09);
+    const lock = 0.75 / (1 + Math.abs(this.speed) * 0.09); // about 43° at walking pace
     // Positive steer turns right, which lowers the heading.
     const target = -(this.speed * Math.tan(this.steer * lock)) / WHEELBASE;
     this.yawRate += (target - this.yawRate) * (1 - Math.exp(-dt * 6));
@@ -375,7 +376,7 @@ export class Truck {
     this.z += -Math.cos(this.heading) * this.speed * dt;
     // Follow the ground: height under the cab and the slope between front and rear axles.
     const fwdX = -Math.sin(this.heading), fwdZ = -Math.cos(this.heading);
-    const hf = ctx.height(this.x + fwdX * 2.2, this.z + fwdZ * 2.2), hb = ctx.height(this.x - fwdX * 1.6, this.z - fwdZ * 1.6);
+    const hf = ctx.height(this.x + fwdX * 4.3, this.z + fwdZ * 4.3), hb = ctx.height(this.x - fwdX * 1.6, this.z - fwdZ * 1.6);
     this.y += ((hf + hb) / 2 - this.y) * (1 - Math.exp(-dt * 18));
     this.pitch = Math.atan2(hf - hb, 3.8);
     const hx = this.x - fwdX * HITCH, hz = this.z - fwdZ * HITCH;
@@ -484,15 +485,16 @@ export class Truck {
   private buildInterior(): void {
     const g = this.interior;
     const dash = new PartBuilder()
-      .box(2.3, 0.5, 0.7, standard(0x2a2c30, 0.8), { y: 2.35, z: -2.6 }, 0.08)
-      .box(2.3, 0.08, 0.5, standard(0x1d1f22, 0.7), { y: 2.62, z: -2.72 }, 0.03)
-      .box(0.08, 1.3, 0.12, standard(0x2a2c30, 0.8), { x: -1.18, y: 3.05, z: -2.9 })
-      .box(0.08, 1.3, 0.12, standard(0x2a2c30, 0.8), { x: 1.18, y: 3.05, z: -2.9 })
-      .box(2.36, 0.1, 0.5, standard(0x3a3d42, 0.8), { y: 3.68, z: -2.72 })
+      .box(2.3, 0.5, 0.7, standard(0x2a2c30, 0.8), { y: 2.3, z: -2.55 }, 0.08)
+      .box(2.3, 0.08, 0.5, standard(0x1d1f22, 0.7), { y: 2.57, z: -2.68 }, 0.03)
+      .box(0.08, 1.15, 0.12, standard(0x2a2c30, 0.8), { x: -1.18, y: 2.92, z: -2.79, rx: 0.42 })
+      .box(0.08, 1.15, 0.12, standard(0x2a2c30, 0.8), { x: 1.18, y: 2.92, z: -2.79, rx: 0.42 })
+      .box(0.1, 1.15, 0.08, standard(0x2a2c30, 0.8), { y: 2.92, z: -2.78, rx: 0.42 })
+      .box(2.36, 0.1, 1.2, standard(0x3a3d42, 0.8), { y: 3.4, z: -2.0 })
       .build(false, false);
     g.add(dash);
     const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.31), new THREE.MeshBasicMaterial({ map: this.gauges.texture }));
-    panel.position.set(-0.6, 2.66, -2.42);
+    panel.position.set(-0.6, 2.62, -2.36);
     panel.rotation.x = -0.45;
     g.add(panel);
     // Steering wheel on its column, tilted towards the driver.
@@ -506,7 +508,7 @@ export class Truck {
       this.wheel.add(spoke);
     }
     const mount = new THREE.Group();
-    mount.position.set(-0.6, 2.62, -2.2);
+    mount.position.set(-0.6, 2.62, -2.12);
     mount.rotation.x = -0.55;
     mount.add(this.wheel);
     g.add(mount);

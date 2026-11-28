@@ -108,7 +108,7 @@ src/
     gfx.ts              materials, canvas textures, geometry helpers
     math.ts, noise.ts   utilities
   vehicles/
-    truck.ts            tractor and trailer: drivetrain, air brakes, slopes, sway, steering, trailer kinematics, cab interior
+    truck.ts            American conventional tractor and trailer: drivetrain, air brakes, slopes, sway, steering, trailer kinematics, cab interior
     trailers.ts         box, reefer, flatbed, tanker and container trailer bodies and loads
     traffic.ts          city traffic: lanes, turns at intersections, lights, giving way
     wreck.ts            crash physics and damage for traffic vehicles

@@ -9,79 +9,103 @@ export const CAR_PAINT = [0xf4f4f2, 0xf4f4f2, 0xe8e8e8, 0x16181b, 0x16181b, 0xa7
 // ------------------------------------------------------------------ articulated rig
 
 /** Geometry of a cab-over tractor unit, origin on the ground at the cab's centre of motion; faces -Z. */
+/** Front bumper of the tractor, metres ahead of its origin (negative z is forward). */
+export const TRACTOR_FRONT = 5.72;
+
+/**
+ * An American conventional tractor: a long hood with a tall chrome grille ahead of a high cab and
+ * an integrated sleeper; flared front fenders with rectangular headlamps, a chrome bumper, air
+ * cleaners on the cowl, twin vertical exhaust stacks, West Coast mirrors on rods, a sun visor
+ * with amber cab lamps, roof air horns, saddle fuel tanks and a roof fairing up to trailer height.
+ * Generic styling, not any real make.
+ */
 export function tractorBody(color: number): PartBuilder {
   const body = paint(color);
+  const dark = standard(0x16181b, 0.6, 0.2);
   const b = new PartBuilder();
-  // Cab shell: a side profile with a slightly raked windscreen, extruded across the width.
-  b.add(sideProfile([[0.7, 1.05], [3.02, 1.05], [3.1, 1.45], [3.06, 2.25], [2.98, 3.62], [2.86, 3.93], [0.7, 3.93]], 2.48, 0.07), body, { z: 0 });
-  // Roof deflector.
-  b.add(sideProfile([[0.72, 3.9], [2.72, 3.9], [2.35, 4.22], [1.1, 4.42], [0.72, 4.4]], 2.4, 0.06), body);
-  // Windscreen and side glass.
-  b.box(2.24, 1.18, 0.04, MAT.glass, { y: 2.98, z: -3.03, rx: 0.05 }, 0.02);
+  // Hood (narrower than the cab), sloping gently down to the grille.
+  b.add(sideProfile([[3.0, 1.12], [5.42, 1.12], [5.5, 1.5], [5.46, 2.06], [5.3, 2.2], [4.3, 2.3], [3.0, 2.42]], 1.62, 0.07, 1), body);
+  // Fenders flaring out over the front wheels.
   for (const s of [-1, 1]) {
-    b.box(0.03, 0.82, 1.05, MAT.glass, { x: s * 1.245, y: 3.05, z: -2.35 });
-    b.box(0.03, 0.5, 0.38, MAT.glass, { x: s * 1.245, y: 2.95, z: -1.35 });
-    // Mirror arm and housing.
-    b.box(0.32, 0.05, 0.05, MAT.plastic, { x: s * 1.38, y: 3.35, z: -2.86 });
-    b.box(0.12, 0.62, 0.3, MAT.plastic, { x: s * 1.56, y: 3.05, z: -2.84 }, 0.04);
-    b.box(0.02, 0.52, 0.22, MAT.chrome, { x: s * 1.56, y: 3.05, z: -2.67 });
-    // Steps, fuel tank, side skirt.
-    b.box(0.5, 0.06, 0.55, MAT.aluminium, { x: s * 1.05, y: 0.62, z: -2.05 });
-    b.box(0.5, 0.06, 0.55, MAT.aluminium, { x: s * 1.05, y: 0.95, z: -2.05 });
-    b.cylinder(0.33, 0.33, 1.4, MAT.aluminium, { x: s * 1.0, y: 0.82, z: -0.55, rx: Math.PI / 2 }, 20);
-    b.box(0.08, 0.5, 1.5, body, { x: s * 1.22, y: 0.82, z: 0.8 }, 0.03);
-    // Headlamp clusters and indicators.
-    b.box(0.5, 0.2, 0.05, MAT.headLight, { x: s * 0.92, y: 1.27, z: -3.13 }, 0.02);
-    b.box(0.14, 0.12, 0.05, MAT.amber, { x: s * 1.2, y: 1.27, z: -3.12 });
-    // Drive-axle mudguards.
-    b.box(0.7, 0.08, 2.5, MAT.plastic, { x: s * 1.0, y: 1.18, z: 1.5 });
-    b.box(0.6, 0.55, 0.03, MAT.rubber, { x: s * 1.0, y: 0.6, z: 2.85 });
-    // Exhaust stack and air intake.
-    b.cylinder(0.11, 0.11, 2.4, MAT.chrome, { x: s * 1.08, y: 3.0, z: -0.55 }, 14);
+    b.add(sideProfile([[3.25, 1.15], [3.55, 1.55], [4.0, 1.78], [4.6, 1.8], [5.15, 1.65], [5.52, 1.38], [5.55, 1.12], [5.2, 1.1], [4.95, 1.3], [4.3, 1.42], [3.65, 1.3]], 0.46, 0.05, 1), body, { x: s * 1.02 });
   }
-  // Grille with chrome slats, bumper and sun visor.
-  b.box(1.76, 1.0, 0.05, MAT.plastic, { y: 1.78, z: -3.12 });
-  for (let i = 0; i < 5; i++) b.box(1.66, 0.04, 0.04, MAT.chrome, { y: 1.4 + i * 0.19, z: -3.15 });
-  b.box(2.56, 0.46, 0.34, standard(0x3a3d42, 0.55, 0.2), { y: 0.84, z: -3.06 }, 0.08);
-  b.box(2.36, 0.08, 0.42, MAT.plastic, { y: 3.68, z: -3.02, rx: -0.25 });
-  for (let i = -2; i <= 2; i++) b.box(0.1, 0.06, 0.04, MAT.amber, { x: i * 0.4, y: 3.98, z: -2.88 });
-  // Chassis frame, fifth wheel and air tanks.
-  b.box(1.0, 0.3, 7.2, MAT.chassis, { y: 0.92, z: 0.55 });
+  // Cab and integrated sleeper: raked windscreen, flat roof, and a raised sleeper roof behind.
+  b.add(sideProfile([[-0.55, 1.05], [3.02, 1.05], [3.02, 2.4], [2.55, 3.44], [0.95, 3.5], [0.75, 3.98], [-0.55, 3.98]], 2.48, 0.07, 1), body);
+  // Roof fairing from the cab roof to trailer height.
+  b.add(sideProfile([[-0.5, 3.94], [0.7, 3.94], [2.45, 3.46], [2.2, 3.62], [1.2, 4.18], [-0.5, 4.34]], 2.36, 0.06, 1), body);
+  // Windscreen: two panes either side of a centre post, leaning back with the cab.
+  for (const s of [-1, 1]) b.box(1.0, 1.12, 0.04, MAT.glass, { x: s * 0.53, y: 2.92, z: -2.79, rx: 0.42 }, 0.02);
+  b.box(0.06, 1.14, 0.05, MAT.chrome, { y: 2.92, z: -2.8, rx: 0.42 });
+  for (const s of [-1, 1]) {
+    // Door and sleeper windows.
+    b.box(0.03, 0.78, 1.02, MAT.glass, { x: s * 1.245, y: 2.86, z: -2.05 });
+    b.box(0.03, 0.42, 0.55, MAT.glass, { x: s * 1.245, y: 3.3, z: 0.05 });
+    // West Coast mirror: a tall glass on two rods off the door, a convex spot below.
+    b.cylinder(0.02, 0.02, 0.5, MAT.chrome, { x: s * 1.42, y: 3.25, z: -2.86, rz: Math.PI / 2 }, 6);
+    b.cylinder(0.02, 0.02, 0.5, MAT.chrome, { x: s * 1.42, y: 2.45, z: -2.86, rz: Math.PI / 2 }, 6);
+    b.cylinder(0.02, 0.02, 0.85, MAT.chrome, { x: s * 1.66, y: 2.85, z: -2.86 }, 6);
+    b.box(0.1, 0.62, 0.26, MAT.chrome, { x: s * 1.68, y: 2.95, z: -2.86 }, 0.03);
+    b.box(0.02, 0.56, 0.2, MAT.glass, { x: s * 1.68, y: 2.95, z: -2.72 });
+    b.cylinder(0.1, 0.1, 0.06, MAT.chrome, { x: s * 1.68, y: 2.5, z: -2.82, rx: Math.PI / 2 }, 12);
+    // Hood mirrors on the fenders.
+    b.cylinder(0.015, 0.015, 0.35, MAT.chrome, { x: s * 1.22, y: 1.95, z: -4.9 }, 6);
+    b.cylinder(0.08, 0.08, 0.05, MAT.chrome, { x: s * 1.24, y: 2.15, z: -4.88, rx: Math.PI / 2 }, 12);
+    // Air cleaner canisters on the cowl.
+    b.cylinder(0.27, 0.27, 1.05, MAT.chrome, { x: s * 1.33, y: 1.95, z: -3.3 }, 18);
+    b.cylinder(0.28, 0.28, 0.06, dark, { x: s * 1.33, y: 2.5, z: -3.3 }, 18);
+    // Steps, chrome saddle tanks with straps, battery box.
+    b.box(0.45, 0.05, 0.5, MAT.aluminium, { x: s * 1.1, y: 0.62, z: -2.3 });
+    b.box(0.45, 0.05, 0.5, MAT.aluminium, { x: s * 1.1, y: 0.95, z: -2.3 });
+    b.cylinder(0.36, 0.36, 1.55, MAT.chrome, { x: s * 1.02, y: 0.82, z: -1.05, rx: Math.PI / 2 }, 22);
+    for (const z of [-1.6, -0.5]) b.cylinder(0.37, 0.37, 0.05, MAT.chassis, { x: s * 1.02, y: 0.82, z, rx: Math.PI / 2 }, 22);
+    b.box(0.08, 0.55, 1.1, body, { x: s * 1.2, y: 0.85, z: 0.45 }, 0.03);
+    // Twin exhaust stacks behind the sleeper, with perforated heat shields.
+    b.cylinder(0.12, 0.12, 3.6, MAT.chrome, { x: s * 1.32, y: 2.6, z: 0.75 }, 16);
+    b.cylinder(0.15, 0.15, 1.1, standard(0x9aa0a6, 0.4, 0.8), { x: s * 1.32, y: 2.2, z: 0.75 }, 16);
+    b.cylinder(0.13, 0.1, 0.2, MAT.chrome, { x: s * 1.32, y: 4.45, z: 0.72, rx: -0.4 }, 16);
+    // Rectangular headlamps and amber markers in the fender fronts; amber clearance lamps on the fender tops.
+    b.box(0.42, 0.22, 0.06, MAT.headLight, { x: s * 1.0, y: 1.42, z: -5.5 }, 0.02);
+    b.box(0.12, 0.1, 0.05, MAT.amber, { x: s * 1.2, y: 1.42, z: -5.48 });
+    b.cylinder(0.04, 0.04, 0.05, MAT.amber, { x: s * 1.05, y: 1.82, z: -4.3 }, 8);
+    // Drive-axle quarter fenders and mud flaps.
+    b.box(0.65, 0.06, 2.4, MAT.plastic, { x: s * 1.0, y: 1.2, z: 1.55 });
+    b.box(0.6, 0.6, 0.03, MAT.rubber, { x: s * 1.0, y: 0.6, z: 2.85 });
+    // Door shut lines, handle and grab handles.
+    for (const z of [-2.92, -1.3]) b.box(0.012, 2.0, 0.03, MAT.plastic, { x: s * 1.252, y: 2.35, z });
+    b.box(0.04, 0.05, 0.22, MAT.chrome, { x: s * 1.27, y: 2.25, z: -1.55 }, 0.02);
+    b.cylinder(0.022, 0.022, 1.0, MAT.chrome, { x: s * 1.28, y: 2.0, z: -2.98 }, 8);
+    b.cylinder(0.022, 0.022, 1.0, MAT.chrome, { x: s * 1.28, y: 2.0, z: -1.2 }, 8);
+    // Side fairing closing the gap to the trailer.
+    b.box(0.06, 2.6, 0.5, body, { x: s * 1.22, y: 2.65, z: 0.45 }, 0.02);
+  }
+  // Grille: chrome surround, dark mesh, vertical chrome bars; a small emblem bar on top.
+  b.box(1.36, 1.2, 0.08, MAT.chrome, { y: 1.62, z: -5.48 }, 0.04);
+  b.box(1.16, 1.02, 0.05, dark, { y: 1.62, z: -5.51 });
+  for (let i = -5; i <= 5; i++) b.box(0.035, 0.98, 0.04, MAT.chrome, { x: i * 0.1, y: 1.62, z: -5.53 });
+  b.box(0.5, 0.06, 0.06, MAT.chrome, { y: 2.28, z: -5.36 });
+  // Chrome bumper with tow pin and plate; sun visor with five amber cab lamps; roof air horns.
+  b.box(2.56, 0.44, 0.32, MAT.chrome, { y: 0.78, z: -5.6 }, 0.08);
+  b.box(0.18, 0.12, 0.1, dark, { y: 0.62, z: -5.78 });
+  b.add(new THREE.PlaneGeometry(0.31, 0.155), plateMaterial('LGM-777'), { y: 0.82, z: -5.77, ry: Math.PI });
+  b.box(2.36, 0.07, 0.42, body, { y: 3.48, z: -2.62, rx: -0.12 });
+  for (let i = -2; i <= 2; i++) b.box(0.1, 0.06, 0.05, MAT.amber, { x: i * 0.35, y: 3.46, z: -2.84 });
+  for (const s of [-1, 1]) b.cylinder(0.05, 0.11, 0.7, MAT.chrome, { x: s * 0.4, y: 3.62, z: -1.6, rx: Math.PI / 2 }, 12);
+  // Wipers.
+  for (const x of [-0.5, 0.5]) b.box(0.85, 0.03, 0.03, dark, { x, y: 2.45, z: -3.0, rz: x < 0 ? 0.1 : -0.1 });
+  // Chassis frame, fifth wheel, air tanks.
+  b.box(1.0, 0.3, 8.4, MAT.chassis, { y: 0.92, z: -1.25 });
   b.box(1.5, 0.14, 1.5, MAT.chassis, { y: 1.22, z: 2.2 });
-  b.cylinder(0.14, 0.14, 1.1, MAT.steel, { x: 0, y: 0.75, z: 0.2, rz: Math.PI / 2 }, 12);
-  // Front wheel arches.
-  for (const s of [-1, 1]) b.add(wheelArch(0.53, 0.46), MAT.arch, { x: s * 1.08, y: 0.53, z: -2.25 });
-  // Doors: shut lines, handles and grab rails.
-  for (const s of [-1, 1]) {
-    for (const z of [-2.96, -0.88]) b.box(0.012, 2.05, 0.03, MAT.plastic, { x: s * 1.252, y: 2.4, z });
-    b.box(0.012, 0.03, 2.05, MAT.plastic, { x: s * 1.252, y: 1.4, z: -1.92 });
-    b.box(0.04, 0.05, 0.22, MAT.chrome, { x: s * 1.27, y: 2.35, z: -1.1 }, 0.02);
-    b.cylinder(0.022, 0.022, 1.1, MAT.chrome, { x: s * 1.28, y: 2.25, z: -0.72 }, 8);
-    // Cab side extenders that close the gap to the trailer.
-    b.box(0.06, 1.7, 0.95, body, { x: s * 1.22, y: 3.2, z: -0.25 }, 0.02);
-    // Fuel tank straps.
-    for (const z of [-1.05, -0.05]) b.cylinder(0.345, 0.345, 0.05, MAT.chassis, { x: s * 1.0, y: 0.82, z, rx: Math.PI / 2 }, 20);
-    // Battery box and air tank on the frame.
-    if (s > 0) b.box(0.5, 0.45, 0.6, MAT.chassis, { x: 1.0, y: 0.85, z: 0.75 }, 0.03);
-    else b.cylinder(0.16, 0.16, 0.8, MAT.aluminium, { x: -0.95, y: 0.85, z: 0.75, rx: Math.PI / 2 }, 14);
-  }
-  // Windscreen surround, wipers, roof horns and lamp bar.
-  b.box(2.38, 1.3, 0.03, MAT.plastic, { y: 2.98, z: -3.0, rx: 0.05 }, 0.04);
-  for (const x of [-0.55, 0.45]) b.box(0.9, 0.03, 0.03, MAT.plastic, { x, y: 2.47, z: -3.07, rz: x < 0 ? 0.12 : -0.12 });
-  for (const s of [-1, 1]) b.cylinder(0.05, 0.11, 0.6, MAT.chrome, { x: s * 0.35, y: 4.5, z: -1.3, rx: Math.PI / 2 }, 12);
-  b.box(1.3, 0.14, 0.18, MAT.plastic, { y: 4.48, z: -2.4 }, 0.03);
-  for (const x of [-0.45, -0.15, 0.15, 0.45]) b.cylinder(0.07, 0.07, 0.06, MAT.headLight, { x, y: 4.48, z: -2.5, rx: Math.PI / 2 }, 12);
-  // Badge and number plate.
-  b.cylinder(0.12, 0.12, 0.03, MAT.chrome, { y: 2.38, z: -3.08, rx: Math.PI / 2 }, 20);
-  b.add(new THREE.PlaneGeometry(0.31, 0.155), plateMaterial('LGM-777'), { y: 0.84, z: -3.24, ry: Math.PI });
-  // Catwalk plate behind the cab.
-  b.box(1.4, 0.04, 0.6, MAT.aluminium, { y: 1.4, z: 0.95 });
+  b.cylinder(0.14, 0.14, 1.1, MAT.steel, { x: 0, y: 0.72, z: 0.05, rz: Math.PI / 2 }, 12);
+  // Front wheel arches under the fenders.
+  for (const s of [-1, 1]) b.add(wheelArch(0.53, 0.46), MAT.arch, { x: s * 1.08, y: 0.53, z: -4.3 });
+  // Deck plate behind the sleeper.
+  b.box(1.4, 0.04, 0.5, MAT.aluminium, { y: 1.4, z: 1.0 });
   return b;
 }
 
 /** Wheel positions of the tractor: [x, z, isSteered]. */
 export const TRACTOR_WHEELS: ReadonlyArray<readonly [number, number, boolean]> = [
-  [-1.08, -2.25, true], [1.08, -2.25, true], [-0.98, 0.85, false], [0.98, 0.85, false], [-0.98, 2.2, false], [0.98, 2.2, false],
+  [-1.08, -4.3, true], [1.08, -4.3, true], [-0.98, 0.85, false], [0.98, 0.85, false], [-0.98, 2.2, false], [0.98, 2.2, false],
 ];
 /** Rear face of the trailer box, metres behind the kingpin. */
 export const TRAILER_REAR_Z = TRAILER_BOX_LENGTH - 0.2;
@@ -418,7 +442,7 @@ function truckLights(group: THREE.Group, length: number): VehicleLights {
   group.traverse((o: THREE.Object3D) => { if (o instanceof THREE.Mesh && o.material === MAT.tailLight) o.material = brake; });
   return {
     brake,
-    head: halos(group, 0xfff1dc, 1.5, [[-0.92, 1.27, -length / 2 - 0.1], [0.92, 1.27, -length / 2 - 0.1]]),
+    head: halos(group, 0xfff1dc, 1.5, [[-1.0, 1.42, -length / 2 - 0.1], [1.0, 1.42, -length / 2 - 0.1]]),
     tail: halos(group, 0xff2a1a, 1.0, [[-0.95, 1.05, length / 2 + 0.1], [0.95, 1.05, length / 2 + 0.1]]),
   };
 }
@@ -439,8 +463,8 @@ export function buildRig(): TrafficModel {
   box.castShadow = true;
   group.add(box);
   // Origin is the cab; shift so the model is centred on its length for traffic logic.
-  const length = 3.2 + 2.2 + TRAILER_REAR_Z;
-  group.children.forEach((c: THREE.Object3D) => { c.position.z -= length / 2 - 3.2; });
+  const length = TRACTOR_FRONT + 2.2 + TRAILER_REAR_Z;
+  group.children.forEach((c: THREE.Object3D) => { c.position.z -= length / 2 - TRACTOR_FRONT; });
   return { mesh: group, length, heavy: true, lights: truckLights(group, length) };
 }
 
@@ -450,14 +474,15 @@ export function buildBoxTruck(): TrafficModel {
   const tex = new PaintedTexture(1024, 256);
   paintTrailerSide(tex, brand, line, accent);
   const b = tractorBody(pick([0xf2f2ee, 0x8a8f96, 0x1f3f75]));
-  for (const [x, z] of TRACTOR_WHEELS.slice(0, 4)) b.include(wheelParts(0.5, 0.45), { x, y: 0.5, z: z === 0.85 ? 3.6 : z });
-  b.box(2.3, 0.25, 6.6, MAT.chassis, { y: 1.15, z: 2.8 });
+  for (const [x, z] of TRACTOR_WHEELS.slice(0, 4)) b.include(wheelParts(0.5, 0.45), { x, y: 0.5, z: z === 0.85 ? 5.2 : z });
+  b.box(2.3, 0.25, 6.6, MAT.chassis, { y: 1.15, z: 4.1 });
   const group = b.build();
-  const box = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.7, 6.4), trailerBodyMaterials(tex.texture));
-  box.position.set(0, 2.65, 3.0);
+  // The box body starts behind the cab.
+  const box = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.9, 6.4), trailerBodyMaterials(tex.texture));
+  box.position.set(0, 2.75, 4.3);
   box.castShadow = true;
   group.add(box);
-  const length = 9.6;
-  group.children.forEach((c: THREE.Object3D) => { c.position.z -= length / 2 - 3.2; });
+  const length = TRACTOR_FRONT + 7.5;
+  group.children.forEach((c: THREE.Object3D) => { c.position.z -= length / 2 - TRACTOR_FRONT; });
   return { mesh: group, length, heavy: true, lights: truckLights(group, length) };
 }

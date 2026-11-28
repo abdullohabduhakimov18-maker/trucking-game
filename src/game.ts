@@ -1039,7 +1039,7 @@ export class Game {
     cab.updateMatrixWorld();
     this.mirrors.forEach((m, i) => {
       const rect = rects[m.side < 0 ? 0 : 1] ?? rects[i];
-      const pos = cab.localToWorld(new THREE.Vector3(m.side * 1.6, 3.05, -2.75));
+      const pos = cab.localToWorld(new THREE.Vector3(m.side * 1.7, 2.95, -2.86));
       const look = cab.localToWorld(new THREE.Vector3(m.side * 2.4, 1.6, 25));
       // Each mirror redraws the world on alternate frames (30 updates a second is plenty for a mirror).
       if (this.frame % 2 === i) {
@@ -1144,7 +1144,7 @@ export class Game {
 
     if (this.cameraMode === CameraMode.Cab) {
       const c = Math.cos(heading), s = Math.sin(heading);
-      const lx = -0.6, ly = 3.1, lz = -2.55;
+      const lx = -0.6, ly = 3.05, lz = -1.72;
       // Glance into the turn, as a driver does.
       const look = Math.max(-0.45, Math.min(0.45, -tr.steer * 0.45));
       cam.position.set(x + lx * c + lz * s + sx * 0.3, y + ly + sy * 0.3, z - lx * s + lz * c);
