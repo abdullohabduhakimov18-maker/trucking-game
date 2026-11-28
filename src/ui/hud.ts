@@ -179,10 +179,12 @@ export class Hud {
       const info = PLACE_INFO[o.depot.place];
       const card = el('button', `sign offer${locked ? ' locked' : ''}`,
         el('span', 'k', locked ? `Level ${o.level}` : String(i + 1)),
-        el('div', 'tier', `${o.depot.place === 'City' ? 'Denver' : o.depot.place} · ${info?.blurb ?? ''}`),
+        el('div', 'tier', `${o.route.split(' · ')[0] === 'Across town' ? '⊙' : ({ North: '↑', East: '→', South: '↓', West: '←' } as Record<string, string>)[o.route.split(' · ')[0]] ?? ''} ${o.route}`),
         el('div', 'd', o.depot.name),
+        el('div', 'small', `${o.depot.place === 'City' ? 'Denver' : o.depot.place} · ${info?.blurb ?? ''}`),
+        row('From', o.emptyMetres ? `${o.pickup.name} (${formatMiles(o.emptyMetres)} away)` : `${o.pickup.name} (here)`),
         row(`${o.cargo.name} · ${formatPounds(o.cargo.tonnes)}`, TRAILER_NAMES[o.cargo.trailer] ?? ''),
-        row('Distance', `about ${formatMiles(o.metres)}`),
+        row('Loaded run', `about ${formatMiles(o.metres)}`),
         row('Deliver within', formatDuration(o.deadline)),
         row('Pays', formatMoney(o.pay)));
       card.disabled = locked;
@@ -306,9 +308,12 @@ export class Hud {
     this.cash.textContent = formatMoney(d.money);
     if (job) {
       const remaining = job.deadline - job.elapsed;
-      this.jobDest.textContent = job.depot.name;
+      const pickup = job.phase === 'pickup';
+      this.jobDest.textContent = pickup ? `Pick up: ${job.pickup.name}` : job.depot.name;
       this.jobKm.textContent = formatMiles(metresLeft);
-      this.jobCargo.textContent = `${job.cargo.name} · ${formatPounds(job.cargo.tonnes)} · bay ${job.bay}`;
+      this.jobCargo.textContent = pickup
+        ? `${job.cargo.name} · bay ${job.pickupBay} · then to ${job.depot.name}`
+        : `${job.cargo.name} · ${formatPounds(job.cargo.tonnes)} · bay ${job.bay}`;
       this.jobClock.textContent = remaining >= 0
         ? `Due by ${formatTimeOfDay(now + remaining)} · ${formatDuration(remaining)} left`
         : `Late by ${formatDuration(-remaining)}`;

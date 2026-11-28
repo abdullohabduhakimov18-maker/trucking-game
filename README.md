@@ -37,6 +37,10 @@ Cars you hit are thrown and spun, crumple where they were struck, crack their gl
 
 Downtown Denver has traffic lights on mast arms, walk signals, and people who cross at the corners when their light is green (traffic waits for them). Service alleys run through the blocks to car parks behind the buildings.
 
+## Loads
+
+The job board posts ten loads spread across every direction out of Denver: north on I-25, east on I-76 and I-70, south on I-25, west on I-70 into the Rockies, and across town. Each card shows the direction and highway, where the load is picked up and where it goes. About half are loaded where you are. The rest wait at another depot in town or out in another town, so the run starts with a drive there: park in the pickup bay and set the parking brake to hook up the loaded trailer, then deliver it.
+
 ## Career
 
 You earn money and XP for each delivery and get up to five stars. Stars drop for lateness, damage and fines. Every load is open from the start, wherever it goes. Levels go up with XP as a measure of your career. Spend money in the garage on engine remaps, brake upgrades and winter tyres. Progress is saved in your browser.

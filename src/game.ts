@@ -270,10 +270,13 @@ export class Game {
     const tr = this.truck;
     const atDepot = this.depotAt(tr.x, tr.z) === this.here;
     const x = atDepot ? this.here.start.x : tr.x, z = atDepot ? this.here.start.z : tr.z, h = atDepot ? this.here.start.heading : tr.heading;
-    this.offers = makeOffers(this.allDepots, this.here, (d) => {
-      const g = this.nav.guide(x, z, h, d, 1);
-      return Math.max(g.remaining, Math.hypot(d.gate.x - x, d.gate.z - z) * 1.2);
-    });
+    // Driving distance between depots (from where the rig actually is when that is "here").
+    const distance = (from: Depot, to: Depot) => {
+      const [fx, fz, fh] = from === this.here ? [x, z, h] : [from.start.x, from.start.z, from.start.heading];
+      const g = this.nav.guide(fx, fz, fh, to, 1);
+      return Math.max(g.remaining, Math.hypot(to.gate.x - fx, to.gate.z - fz) * 1.2);
+    };
+    this.offers = makeOffers(this.allDepots, this.here, distance, (d) => this.nav.routeTo(d));
     this.showBoard();
   }
 
@@ -308,20 +311,48 @@ export class Game {
   private startJob(index: number): void {
     const offer = this.offers[index];
     if (!offer || this.state !== 'menu') return;
-    this.job = acceptOffer(offer);
-    this.truck.damage = 0;
-    this.truck.parkingBrake = true;
-    this.truck.fuel = 100;
-    this.truck.setTrailer(offer.cargo.trailer, offer.cargo.name);
-    this.marker.show(offer.depot, offer.bay);
+    const tr = this.truck;
+    this.job = acceptOffer(offer, this.here);
+    // Loaded here only if the rig is actually standing in this yard.
+    if (this.job.phase === 'deliver' && this.depotAt(tr.x, tr.z) !== this.here) this.job.phase = 'pickup';
+    tr.damage = 0;
+    tr.parkingBrake = true;
+    if (this.job.phase === 'deliver') tr.setTrailer(offer.cargo.trailer, offer.cargo.name);
+    else tr.setTrailer('box', null); // an empty van until the load is hooked up
+    const t = this.target()!;
+    this.marker.show(t.depot, t.bay);
     this.hud.hideMenus();
     this.hud.setJob(this.job);
     this.state = 'driving';
     this.guide = null;
     this.audio.unlock();
-    this.hud.toast(`${offer.cargo.name} (${formatPounds(offer.cargo.tonnes)}) to ${offer.depot.name}, bay ${offer.bay}`, 4);
+    this.hud.toast(this.job.phase === 'pickup'
+      ? `First pick up ${offer.cargo.name} at ${offer.pickup.name}, bay ${offer.pickupBay}`
+      : `${offer.cargo.name} (${formatPounds(offer.cargo.tonnes)}) to ${offer.depot.name}, bay ${offer.bay}`, 4);
     const info = PLACE_INFO[offer.depot.place];
     if (offer.depot.place !== 'City' && info) setTimeout(() => this.hud.toast(info.blurb, 3), 4200);
+  }
+
+  /** Where the rig is heading now: the pickup bay, then the delivery bay. */
+  private target(): { depot: Depot; bay: number } | null {
+    const job = this.job;
+    if (!job) return null;
+    return job.phase === 'pickup' ? { depot: job.pickup, bay: job.pickupBay } : { depot: job.depot, bay: job.bay };
+  }
+
+  /** Parked in the pickup bay: the loaded trailer is hooked up and the delivery leg begins. */
+  private loadUp(): void {
+    const job = this.job;
+    if (!job) return;
+    job.phase = 'deliver';
+    this.truck.setTrailer(job.cargo.trailer, job.cargo.name);
+    this.marker.show(job.depot, job.bay);
+    this.hud.setJob(job);
+    this.guide = null;
+    this.audio.airHiss();
+    this.hud.toast(`Loaded ${formatPounds(job.cargo.tonnes)} of ${job.cargo.name}. Deliver to ${job.depot.name}, bay ${job.bay}`, 4);
+    const info = PLACE_INFO[job.depot.place];
+    if (job.depot.place !== 'City' && info) setTimeout(() => this.hud.toast(info.blurb, 3), 4200);
   }
 
   private finishJob(): void {
@@ -574,7 +605,7 @@ export class Game {
     if (tr.indicator === 'left' || tr.indicator === 'hazard') this.lastIndicated.left = this.simTime;
     if (tr.indicator === 'right' || tr.indicator === 'hazard') this.lastIndicated.right = this.simTime;
     this.checkRules(before, dt);
-    if (this.inBay() && Math.abs(tr.speed) < 0.2 && tr.parkingBrake) { this.finishJob(); return; }
+    if (this.inBay() && Math.abs(tr.speed) < 0.2 && tr.parkingBrake) { if (job.phase === 'pickup') this.loadUp(); else { this.finishJob(); return; } }
     if (tr.damage >= 100) {
       this.hud.toast('The truck is badly damaged: towed back to the depot', 3);
       const s = this.here.start;
@@ -915,7 +946,8 @@ export class Game {
   private inBay(): boolean {
     const job = this.job;
     if (!job) return false;
-    return rigInBay(job.depot.bays[job.bay - 1], this.truck.bodyCircles());
+    const t = this.target()!;
+    return rigInBay(t.depot.bays[t.bay - 1], this.truck.bodyCircles());
   }
 
   // ---------------------------------------------------------------- guidance and HUD
@@ -936,7 +968,7 @@ export class Game {
     const tr = this.truck;
     const job = this.job;
     this.guideTimer -= 0.08;
-    if (job && (this.guideTimer <= 0 || !this.guide)) { this.guide = this.nav.guide(tr.x, tr.z, tr.heading, job.depot, job.bay); this.guideTimer = 0.4; }
+    if (job && (this.guideTimer <= 0 || !this.guide)) { const t = this.target()!; this.guide = this.nav.guide(tr.x, tr.z, tr.heading, t.depot, t.bay); this.guideTimer = 0.4; }
     const g = job ? this.guide : null;
     const showMirrors = this.mirrorsOn && (this.state === 'driving' || this.state === 'paused');
     this.hud.setMirrors(showMirrors);
@@ -961,7 +993,8 @@ export class Game {
     const weather = this.env.rain > 0.4 ? (snowy ? 'Snow' : 'Rain') : this.env.cloud > 0.5 ? 'Overcast' : this.env.darkness > 0.5 ? 'Clear night' : snowy ? 'Frosty' : 'Clear';
     this.hud.setStatus(`Day ${this.env.day} · ${this.env.clock}`, this.placeName(tr.x, tr.z), weather);
     const p = tr.pose();
-    const bay = job ? job.depot.bays[job.bay - 1] : null;
+    const tg = this.target();
+    const bay = tg ? tg.depot.bays[tg.bay - 1] : null;
     this.minimap.draw(p.x, p.z, p.heading, g?.route ?? [], bay ? { x: bay.x, z: bay.z } : null);
   }
 
@@ -981,9 +1014,11 @@ export class Game {
     }
     if (tr.parkingBrake && controls.throttle) return say(`Release the parking brake: ${this.key('Space', 'P')}`);
     if (tr.air < 5.5) return say(`Low air pressure ${tr.air.toFixed(1)} bar: ease off the brakes`);
-    if (this.inBay()) return say(Math.abs(tr.speed) > 0.2 ? `In bay ${job.bay}: stop` : `Apply the parking brake (${this.key('Space', 'P')}) to deliver`);
+    const tg = this.target()!;
+    const verb = job.phase === 'pickup' ? 'load up' : 'deliver';
+    if (this.inBay()) return say(Math.abs(tr.speed) > 0.2 ? `In bay ${tg.bay}: stop` : `Apply the parking brake (${this.key('Space', 'P')}) to ${verb}`);
     const yard = this.depotAt(tr.x, tr.z);
-    if (yard === job.depot) return say(`Line the whole rig up inside bay ${job.bay} (forwards or reversing), then stop`);
+    if (yard === tg.depot) return say(`Line the whole rig up inside bay ${tg.bay} (forwards or reversing), then stop to ${verb}`);
     if (this.wrongSideTime > 1) return say('Keep to the right-hand side of the road');
     if (this.pavementTime > 0.4) return say('You are on the pavement!');
     if (this.inCity(tr.x, tr.z, 5)) {

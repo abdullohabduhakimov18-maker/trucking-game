@@ -40,6 +40,15 @@ export class Navigator {
   private road(id: string): RegionalRoad { return this.region.roads.find((r) => r.id === id)!; }
 
   /** Network place a depot belongs to: 'CITY' or the id of the country road it ends. */
+  /** Which way a destination lies from Denver and by which highway, e.g. "North · I-25 North". */
+  routeTo(d: Depot): string {
+    if (d.place === 'City') return 'Across town · Denver streets';
+    const path = this.roadPath('CITY', this.placeOf(d));
+    const first = path?.[0] ? this.region.roads.find((r) => r.id === path[0][0]) : null;
+    const compass = first?.exit ? ['East', 'South', 'West', 'North'][first.exit.out] : '';
+    return `${compass} · ${first?.name ?? ''}`;
+  }
+
   private placeOf(d: Depot): string { return d.place === 'City' ? 'CITY' : d.id; }
 
   /** Shortest sequence of country roads from place `from` to place `to`, as [roadId, direction] pairs. */

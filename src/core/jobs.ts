@@ -89,49 +89,66 @@ export const OFFER_COUNT = 10;
 
 export interface JobOffer {
   cargo: Cargo;
+  /** Where the loaded trailer waits, and in which bay. */
+  pickup: Depot;
+  pickupBay: number;
+  /** Where it goes. */
   depot: Depot;
   bay: number;
-  /** Estimated route length, metres. */
+  /** Which way the delivery runs, e.g. "North · I-25 North" (towards the destination). */
+  route: string;
+  /** Empty run to the pickup (0 if it is here) and the loaded run, metres. */
+  emptyMetres: number;
   metres: number;
   pay: number;
-  /** Game seconds allowed before the delivery counts as late. */
+  /** Game seconds allowed, pickup included, before the delivery counts as late. */
   deadline: number;
   level: number;
 }
 
 export interface Fine { reason: string; amount: number }
-export interface Job extends JobOffer { elapsed: number; fines: Fine[] }
+export interface Job extends JobOffer { elapsed: number; fines: Fine[]; phase: 'pickup' | 'deliver' }
 
 /** Average real-time pace (m/s) used for deadlines. */
 const PACE = 8;
 
+const bayOf = (d: Depot) => 1 + Math.floor(Math.random() * d.bays.length);
+
 /**
- * Offers a spread of deliveries from where the truck is now, to depots in the city and out in
- * the region. `distance` estimates the driving distance to a depot.
+ * Ten loads spread over every direction out of Denver (north, east, south, west and across town).
+ * About half are loaded right here; the rest wait at another depot, in town or out on the road,
+ * so the run starts with a drive to the pickup. `distance(a, b)` estimates driving metres between
+ * depots and `route(d)` says which way a destination lies.
  */
-export function makeOffers(depots: Depot[], here: Depot | null, distance: (d: Depot) => number): JobOffer[] {
-  const pool = shuffle(depots.filter((d) => d !== here));
-  const byPlace = new Map<string, Depot[]>();
-  for (const d of pool) byPlace.set(d.place, [...(byPlace.get(d.place) ?? []), d]);
+export function makeOffers(depots: Depot[], here: Depot, distance: (from: Depot, to: Depot) => number, route: (d: Depot) => string): JobOffer[] {
+  // Destinations grouped by the direction they lie in, then taken in turn from each group.
+  const groups = new Map<string, Depot[]>();
+  for (const d of shuffle(depots.filter((x) => x !== here))) {
+    const key = route(d).split(' · ')[0];
+    groups.set(key, [...(groups.get(key) ?? []), d]);
+  }
   const picks: Depot[] = [];
-  // One per place first, then extra city jobs.
-  for (const list of byPlace.values()) picks.push(list[0]);
-  for (const d of pool) if (picks.length < OFFER_COUNT && !picks.includes(d)) picks.push(d);
-  return shuffle(picks).slice(0, OFFER_COUNT).map((depot) => {
+  const lists = shuffle([...groups.values()]);
+  for (let k = 0; picks.length < OFFER_COUNT && lists.some((l) => l.length > k); k++) {
+    for (const l of lists) if (l[k] && picks.length < OFFER_COUNT) picks.push(l[k]);
+  }
+  return picks.map((depot, i) => {
+    const pickup = i % 2 === 0 ? here : pick(depots.filter((d) => d !== depot && d !== here));
     const cargo = pick(CARGO[depot.place] ?? CARGO.City);
     const info = PLACE_INFO[depot.place] ?? PLACE_INFO.City;
-    const metres = distance(depot);
+    const metres = distance(pickup, depot);
+    const emptyMetres = pickup === here ? 0 : distance(here, pickup);
     return {
-      cargo, depot, bay: 1 + Math.floor(Math.random() * depot.bays.length),
-      metres,
-      pay: Math.round((380 + metres * 0.32 + cargo.tonnes * 16 + info.bonus) / 10) * 10,
-      deadline: (metres / PACE) * TIME_SCALE + 25 * 60,
+      cargo, pickup, pickupBay: bayOf(pickup), depot, bay: bayOf(depot), route: route(depot),
+      emptyMetres, metres,
+      pay: Math.round((380 + metres * 0.32 + emptyMetres * 0.08 + cargo.tonnes * 16 + info.bonus) / 10) * 10,
+      deadline: ((metres + emptyMetres) / PACE) * TIME_SCALE + (pickup === here ? 25 : 40) * 60,
       level: info.level,
     };
-  }).sort((a, b) => a.level - b.level || a.metres - b.metres);
+  });
 }
 
-export const acceptOffer = (offer: JobOffer): Job => ({ ...offer, elapsed: 0, fines: [] });
+export const acceptOffer = (offer: JobOffer, here: Depot): Job => ({ ...offer, elapsed: 0, fines: [], phase: offer.pickup === here ? 'deliver' : 'pickup' });
 
 export interface Result { late: boolean; stars: number; damageCut: number; lateCut: number; repair: number; net: number; xp: number }
 
