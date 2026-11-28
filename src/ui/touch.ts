@@ -15,7 +15,7 @@ const RETURN_RATE = 2.2;
 /** Phone tilt giving full lock, degrees. */
 const TILT_FULL = 28;
 
-interface Action { id: string; label: string; key?: string; title: string; hold?: 'horn' }
+interface Action { id: string; label: string; key?: string; title: string; hold?: 'horn' | 'refuel' }
 
 const ACTIONS: Action[] = [
   { id: 'left', label: '◀', key: 'KeyQ', title: 'Left signal' },
@@ -25,6 +25,7 @@ const ACTIONS: Action[] = [
   { id: 'eb', label: 'EB', key: 'KeyB', title: 'Engine brake' },
   { id: 'lights', label: '💡', key: 'KeyL', title: 'Headlights' },
   { id: 'horn', label: '📯', title: 'Horn', hold: 'horn' },
+  { id: 'fuel', label: '⛽', title: 'Hold at a pump to refuel', hold: 'refuel' },
   { id: 'cam', label: '🎥', key: 'KeyC', title: 'Camera' },
   { id: 'recover', label: '↺', key: 'KeyR', title: 'Recover onto the road' },
   { id: 'pause', label: 'II', key: 'KeyP', title: 'Pause' },

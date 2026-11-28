@@ -209,7 +209,7 @@ export function wheelArch(r, width) {
     return new THREE.CylinderGeometry(r + 0.06, r + 0.06, width, 18, 1, true, 0, Math.PI).rotateZ(Math.PI / 2);
 }
 /** A tyre and rim pair whose axle lies along X. */
-export function wheelParts(radius, width, spokes = true) {
+export function wheelParts(radius, width, spokes = true, rimMat = MAT.rim) {
     const w = width / 2;
     const tyreProfile = [
         [0.64, -w], [0.9, -w], [0.97, -w * 0.82], [1, -w * 0.5], [1, w * 0.5], [0.97, w * 0.82], [0.9, w], [0.64, w],
@@ -221,8 +221,8 @@ export function wheelParts(radius, width, spokes = true) {
     const rim = new THREE.LatheGeometry(rimProfile, 24);
     const b = new PartBuilder()
         .add(tyre, tyreMaterial(), { rz: Math.PI / 2 })
-        .add(rim, MAT.rim, { rz: Math.PI / 2 })
-        .add(rim, MAT.rim, { rz: -Math.PI / 2 });
+        .add(rim, rimMat, { rz: Math.PI / 2 })
+        .add(rim, rimMat, { rz: -Math.PI / 2 });
     // Wheel nuts and a hub cap on both faces.
     for (const side of [-1, 1]) {
         if (spokes) {

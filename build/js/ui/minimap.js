@@ -62,6 +62,10 @@ export class Minimap {
             ctx.fillStyle = '#3c4650';
             ctx.fillRect(d.house.x0, d.house.z0, d.house.x1 - d.house.x0, d.house.z1 - d.house.z0);
         }
+        // Truck stops.
+        ctx.fillStyle = '#c8102e';
+        for (const st of this.region.stations)
+            ctx.fillRect(st.x - 3.5 / scale, st.z - 3.5 / scale, 7 / scale, 7 / scale);
         // Streets.
         ctx.fillStyle = '#e4dfd2';
         for (let i = 0; i < LINES; i++) {

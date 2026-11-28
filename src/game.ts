@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   CITY_HALF, City, DIR_VEC, LINES, axisOf, headingOf, lineAt, nodePos, rightOf, signalAt, step, streetName, type Dir, type Rect,
 } from './core/city';
-import { CITY_LIMIT, CURB_HEIGHT, MOBILE, LANE_W, PITCH, ROAD_HALF, SIM_HZ, STOP_LINE, TIME_SCALE } from './core/config';
+import { CITY_LIMIT, CURB_HEIGHT, MOBILE, TANK_GALLONS, LANE_W, PITCH, ROAD_HALF, SIM_HZ, STOP_LINE, TIME_SCALE } from './core/config';
 import { Career } from './core/career';
 import { rigInBay, type Depot } from './core/depot';
 import { Environment } from './core/environment';
@@ -11,7 +11,7 @@ import { PLACE_INFO, acceptOffer, makeOffers, settle, type Job, type JobOffer } 
 import { MPH_PER_KMH, formatDuration, formatMiles, formatMoney, formatPounds, wrapAngle } from './core/math';
 import { Navigator, type Guidance } from './core/navigator';
 import { smoothstep } from './core/noise';
-import { LAKE, ROAD_LANE, Region } from './core/region';
+import { LAKE, ROAD_LANE, Region, type Station } from './core/region';
 import { EngineAudio } from './ui/audio';
 import { Hud } from './ui/hud';
 import { Input, type Controls } from './ui/input';
@@ -22,6 +22,7 @@ import { Traffic } from './vehicles/traffic';
 import { Truck } from './vehicles/truck';
 import { CityMesh } from './world/cityMesh';
 import { Countryside } from './world/countryside';
+import { Debris } from './world/debris';
 import { buildDepot } from './world/depots';
 import { Horizon } from './world/horizon';
 import { BayMarker } from './world/marker';
@@ -34,7 +35,7 @@ enum CameraMode { Chase, Cab, High }
 
 const STEP = 1 / SIM_HZ;
 const TRUCK_RADIUS = 1.3;
-const YARD_LIMIT = 5;
+const YARD_LIMIT = 20;
 
 /** A side mirror: a camera on the cab, rendered small and shown flipped like a real mirror. */
 interface Mirror { camera: THREE.PerspectiveCamera; target: THREE.WebGLRenderTarget; scene: THREE.Scene; side: -1 | 1 }
@@ -67,6 +68,16 @@ export class Game {
   private readonly horizon: Horizon;
   private readonly pedestrians: Pedestrians;
   private readonly marker: BayMarker;
+  private readonly debris: Debris;
+  private steamTimer = 0;
+  /** Tree trunks near the rig (refreshed a few times a second), solid like walls. */
+  private trunks: Rect[] = [];
+  private trunkTimer = 0;
+  // Fuel: average use (gallons per metre) for the range estimate, and the fill in progress.
+  private fuelRate = 0.0024;
+  private atPump: Station | null = null;
+  private refuelGallons = 0;
+  private refuelCost = 0;
   private readonly atmosphere: Atmosphere;
   private readonly nightMaterials: THREE.MeshStandardMaterial[] = [];
 
@@ -140,6 +151,7 @@ export class Game {
     this.countryside = new Countryside(this.scene, this.region, this.nightMaterials);
     this.pedestrians = new Pedestrians(this.scene, this.city);
     this.marker = new BayMarker(this.scene);
+    this.debris = new Debris(this.scene, this.height);
     this.truck = new Truck(this.scene);
     const start = this.here.start;
     this.truck.place(start.x, start.z, start.heading);
@@ -184,7 +196,7 @@ export class Game {
   /** Test hooks (used only by automated test drives). */
   debug() {
     return {
-      truck: this.truck, city: this.city, region: this.region, env: this.env, career: this.career, nav: this.nav,
+      truck: this.truck, city: this.city, region: this.region, env: this.env, career: this.career, nav: this.nav, traffic: this.traffic,
       state: () => this.state, job: () => this.job, offers: () => this.offers, here: () => this.here,
       guidance: () => this.guide, skipIntro: () => this.endIntro(), take: (i: number) => this.startJob(i),
       teleport: (x: number, z: number, heading: number) => { this.truck.place(x, z, heading); this.guide = null; },
@@ -355,7 +367,7 @@ export class Game {
       case 'Minus': case 'NumpadSubtract': this.hud.toast(`Volume ${Math.round(this.audio.adjustVolume(-0.1) * 100)}%`, 1); break;
       case 'Equal': case 'NumpadAdd': this.hud.toast(`Volume ${Math.round(this.audio.adjustVolume(0.1) * 100)}%`, 1); break;
       default:
-        if (this.state === 'menu' && /^Digit[1-6]$/.test(code)) this.startJob(Number(code.slice(5)) - 1);
+        if (this.state === 'menu' && /^Digit[0-9]$/.test(code)) this.startJob((Number(code.slice(5)) + 9) % 10);
         break;
     }
     if (!driving) return;
@@ -385,6 +397,13 @@ export class Game {
   /** Puts the rig back on the nearest road lane, facing along it. */
   private recover(): void {
     const tr = this.truck;
+    if (tr.fuel <= 0.5 && Math.abs(tr.speed) < 1) {
+      tr.fuel = (40 / TANK_GALLONS) * 100;
+      this.career.data.money -= 350;
+      this.career.save();
+      this.hud.toast('Roadside service delivered 40 gal of diesel: $350', 3);
+      return;
+    }
     if (Math.abs(tr.speed) > 1) { this.hud.toast('Stop first to recover', 1.5); return; }
     const yard = this.depotAt(tr.x, tr.z);
     if (yard) { const s = yard.start; tr.place(s.x, s.z, s.heading); this.hud.toast('Recovered in the yard', 1.5); return; }
@@ -457,7 +476,7 @@ export class Game {
     while (this.accumulator >= STEP && steps < 12) {
       if (this.state === 'driving') this.simulate(STEP, controls);
       else {
-        this.traffic.step(STEP, tr.bodyCircles(), tr.x, tr.z, this.holdTraffic());
+        this.traffic.step(STEP, tr.bodyCircles(), tr.x, tr.z, this.trafficHold());
         this.roadTraffic.step(STEP, tr.bodyCircles(), tr.x, tr.z);
       }
       this.accumulator -= STEP;
@@ -476,7 +495,19 @@ export class Game {
     if (tr.blinkOn !== this.lastBlink) { this.lastBlink = tr.blinkOn; if (this.state === 'driving') this.audio.tick(); }
     if (tr.airRelease) this.audio.airHiss();
 
-    if (this.inCity(tr.x, tr.z, 300) || this.state === 'intro') this.pedestrians.update(dt, this.clock, tr.bodyCircles());
+    if (this.inCity(tr.x, tr.z, 300) || this.state === 'intro') this.pedestrians.update(dt, this.clock, this.traffic.time, tr.bodyCircles());
+    this.debris.update(dt);
+    this.steamTimer -= dt;
+    if (this.steamTimer <= 0) {
+      this.steamTimer = 0.18;
+      for (const gen of [this.traffic.steaming(), this.roadTraffic.steaming()]) {
+        for (const w of gen) {
+          const fx = -Math.sin(w.heading), fz = -Math.cos(w.heading);
+          const x = w.x + fx * w.length * 0.4, z = w.z + fz * w.length * 0.4;
+          this.debris.puff(x, this.height(x, z) + 1, z);
+        }
+      }
+    }
     this.syncWorld(dt, this.accumulator / STEP);
     this.hud.tick(dt);
     this.hudTimer -= dt;
@@ -489,17 +520,20 @@ export class Game {
     const tr = this.truck;
     this.simTime += dt;
     const before = { x: tr.x, z: tr.z, heading: tr.heading };
+    const fuelBefore = tr.fuel;
     tr.step(dt, controls, {
       tonnes: job.cargo.tonnes, grip: this.grip(), height: this.height,
       onSlide: this.onSlide, onWarning: this.onWarning,
     });
     this.collideSolids();
+    this.railings();
+    this.fuelling(dt, controls, fuelBefore);
     const body = tr.bodyCircles();
-    this.traffic.step(dt, body, tr.x, tr.z, this.holdTraffic());
+    this.traffic.step(dt, body, tr.x, tr.z, this.trafficHold());
     this.roadTraffic.step(dt, body, tr.x, tr.z);
-    const impact = Math.max(this.traffic.collide(body, tr.speed), this.roadTraffic.collide(body, tr.speed));
-    // Nudges at walking pace are not worth a claim; real knocks are.
-    if (impact > 1.5) { this.hit((impact - 1.2) * 1.4, 'Collision!'); tr.speed *= 0.6; }
+    this.traffic.collide(body, tr.speed, tr.heading);
+    this.roadTraffic.collide(body, tr.speed, tr.heading);
+    this.handleCrashes();
     this.hitCooldown -= dt;
     this.slideCooldown -= dt;
     job.elapsed += dt * TIME_SCALE;
@@ -517,7 +551,99 @@ export class Game {
 
   private solidsNear(x: number, z: number): Rect[] {
     const out = this.inCity(x, z, 60) ? this.city.solidsNear(x, z) : [];
-    return this.inCity(x, z, -60) ? out : [...out, ...this.region.solidsNear(x, z)];
+    this.trunkTimer -= STEP;
+    if (this.trunkTimer <= 0) {
+      this.trunkTimer = 0.25;
+      const pts: Array<{ x: number; z: number }> = [];
+      this.countryside.trunksNear(x, z, 45, pts);
+      if (this.inCity(x, z, 60)) for (const t of this.cityMesh.trunks) if (Math.abs(t.x - x) < 45 && Math.abs(t.z - z) < 45) pts.push(t);
+      // A trunk is about 0.8 m across.
+      this.trunks = pts.map((t) => ({ x0: t.x - 0.4, x1: t.x + 0.4, z0: t.z - 0.4, z1: t.z + 0.4 }));
+    }
+    const base = this.inCity(x, z, -60) ? out : [...out, ...this.region.solidsNear(x, z)];
+    return this.trunks.length ? [...base, ...this.trunks] : base;
+  }
+
+  /**
+   * Crashes reported by traffic: the sound, flying glass and plastic, damage to the rig and its
+   * load, the rig losing speed (a car barely slows 15 tonnes; another truck does), and a fine
+   * when the rig was the one moving.
+   */
+  private handleCrashes(): void {
+    const tr = this.truck;
+    for (const list of [this.traffic.impacts, this.roadTraffic.impacts]) {
+      while (list.length) {
+        const c = list.shift()!;
+        const y = this.height(c.x, c.z);
+        this.audio.crash(c.speed);
+        this.debris.burst(c.x, y + 0.7, c.z, c.dx, c.dz, c.speed * 0.6, c.paint, 18 + Math.round(c.speed * 6));
+        if (c.speed > 6) for (let k = 0; k < 3; k++) this.debris.puff(c.x, y + 0.6, c.z, true);
+        const near = Math.hypot(c.x - tr.x, c.z - tr.z) < 25;
+        if (!near) continue; // a pile-up further along, not the rig itself
+        this.hit((c.speed - 1.5) * (c.heavy ? 2.2 : 1.2), c.speed > 9 ? 'Serious crash!' : 'Collision!');
+        tr.speed *= c.heavy ? 0.55 : 0.92;
+        this.shake = Math.min(1, this.shake + c.speed * 0.05);
+        navigator.vibrate?.(Math.min(500, 80 + c.speed * 30));
+        if (Math.abs(tr.speed) > 2 && c.speed > 3) this.fine('crash', 'Caused a collision', 250, 6);
+      }
+    }
+  }
+
+  /** Bridge parapets keep the rig on the deck. */
+  private railings(): void {
+    const tr = this.truck;
+    if (this.inCity(tr.x, tr.z, 30)) return;
+    let worst = 0;
+    for (const c of tr.bodyCircles()) {
+      const r = this.region.railing(c.x, c.z);
+      if (!r) continue;
+      tr.shove(r.nx * (r.depth + 0.05), r.nz * (r.depth + 0.05));
+      const into = Math.abs((-Math.sin(tr.heading)) * r.nx + (-Math.cos(tr.heading)) * r.nz);
+      worst = Math.max(worst, Math.abs(tr.speed) * into);
+      tr.speed *= 1 - 0.3 * into;
+    }
+    if (worst > 2) { this.hit((worst - 1.8) * 1.5, 'Hit the bridge rail!'); this.audio.crash(worst); }
+  }
+
+  /**
+   * Diesel: tracks how much the rig is using for the range estimate; fills the tanks while F (or
+   * the pump button) is held beside a pump, charging the station's price; reports the fill after.
+   */
+  private fuelling(dt: number, controls: Controls, before: number): void {
+    const tr = this.truck;
+    const used = ((before - tr.fuel) / 100) * TANK_GALLONS, metres = Math.abs(tr.speed) * dt;
+    if (metres > 0.05 && used > 0) this.fuelRate += (used / metres - this.fuelRate) * Math.min(1, metres / 4000);
+    const station = this.inCity(tr.x, tr.z, 30) ? null : this.region.stationAt(tr.x, tr.z);
+    const body = tr.bodyCircles();
+    this.atPump = station && Math.abs(tr.speed) < 0.4 && station.pumps.some((p) => body.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 5.5)) ? station : null;
+    if (this.atPump && controls.refuel && tr.fuel < 99.95) {
+      const gallons = Math.min(14 * dt, ((100 - tr.fuel) / 100) * TANK_GALLONS);
+      tr.fuel += (gallons / TANK_GALLONS) * 100;
+      this.refuelGallons += gallons;
+      this.refuelCost += gallons * this.atPump.price;
+      this.career.data.money -= gallons * this.atPump.price;
+    } else if (this.refuelGallons > 0 && (!controls.refuel || !this.atPump || tr.fuel >= 99.95)) {
+      this.hud.toast(`Filled ${Math.round(this.refuelGallons)} gal of diesel: ${formatMoney(this.refuelCost)}`, 3);
+      this.career.save();
+      this.refuelGallons = 0;
+      this.refuelCost = 0;
+    }
+  }
+
+  private get gallons(): number { return (this.truck.fuel / 100) * TANK_GALLONS; }
+
+  /** Miles the fuel left will go at the recent rate of use. */
+  private get rangeMiles(): number { return this.gallons / Math.max(0.0008, this.fuelRate) / 1609.344; }
+
+  /** Nearest truck stop as the crow flies. */
+  private nearestStation(): { station: Station; metres: number } | null {
+    const tr = this.truck;
+    let best: { station: Station; metres: number } | null = null;
+    for (const s of this.region.stations) {
+      const d = Math.hypot(s.x - tr.x, s.z - tr.z);
+      if (!best || d < best.metres) best = { station: s, metres: d };
+    }
+    return best;
   }
 
   /** Buildings, fences and warehouses are solid; the rig slides along them. */
@@ -549,7 +675,7 @@ export class Game {
         }
       }
     }
-    if (worst > 2) this.hit((worst - 1.8) * 2, 'Hit a wall!');
+    if (worst > 2) { this.hit((worst - 1.8) * 2, 'Crashed!'); this.audio.crash(worst); }
     else if (worst > 0.4 && this.hitCooldown <= 0) { this.hud.toast('Scraping the wall: back up and swing wider', 1.6); this.hitCooldown = 1.6; }
   }
 
@@ -620,8 +746,15 @@ export class Game {
     // Speeding (police radar outside town, cameras in the city).
     const limit = this.limit(tr.x, tr.z);
     const mph = tr.kmh * MPH_PER_KMH;
-    this.speedingTime = mph > limit + 4 ? this.speedingTime + dt : 0;
+    this.speedingTime = mph > limit + 7 ? this.speedingTime + dt : 0;
     if (this.speedingTime > 3) this.fine('speed', `Speeding: ${Math.round(mph)} mph in a ${limit} zone`, 150, 30);
+  }
+
+  /** Points traffic must stop short of: the depot gate marshal's line and people on crosswalks. */
+  private trafficHold(): Array<{ x: number; z: number }> {
+    const out = this.holdTraffic();
+    this.pedestrians.crossing(out);
+    return out;
   }
 
   /**
@@ -676,6 +809,7 @@ export class Game {
     this.hud.update({
       kmh: tr.kmh * MPH_PER_KMH, limit: this.limit(tr.x, tr.z), gear: tr.gearLabel, automatic: tr.automatic, rpm: tr.rpm,
       fuel: tr.fuel, air: tr.air, damage: tr.damage, money: this.career.data.money,
+      fuelText: `Fuel ${Math.round(this.gallons)} gal · ${Math.round(this.rangeMiles)} mi`,
       indicatorLeft: tr.blinkOn && (tr.indicator === 'left' || tr.indicator === 'hazard'),
       indicatorRight: tr.blinkOn && (tr.indicator === 'right' || tr.indicator === 'hazard'),
       parkingBrake: tr.parkingBrake, engineBrake: tr.engineBrake, lights: tr.lights,
@@ -704,6 +838,12 @@ export class Game {
     const tr = this.truck, job = this.job;
     if (!job) return;
     const say = (text: string) => this.hud.prompt(text);
+    if (tr.fuel <= 0) return say(`Out of fuel! ${this.key('R', '↺')}: call roadside fuel delivery ($350)`);
+    if (this.atPump) {
+      return say(this.refuelGallons > 0
+        ? `Refuelling: ${Math.round(this.gallons)} / ${TANK_GALLONS} gal · ${formatMoney(this.refuelCost)}`
+        : tr.fuel >= 99.5 ? 'Tanks are full' : `Hold ${this.key('F', '⛽')} to fill up: diesel $${this.atPump.price.toFixed(2)}/gal`);
+    }
     if (tr.parkingBrake && controls.throttle) return say(`Release the parking brake: ${this.key('Space', 'P')}`);
     if (tr.air < 5.5) return say(`Low air pressure ${tr.air.toFixed(1)} bar: ease off the brakes`);
     if (this.inBay()) return say(Math.abs(tr.speed) > 0.2 ? `In bay ${job.bay}: stop` : `Apply the parking brake (${this.key('Space', 'P')}) to deliver`);
@@ -719,7 +859,7 @@ export class Game {
       }
     } else {
       if (this.region.onIce(tr.x, tr.z)) {
-        if (tr.kmh * MPH_PER_KMH > 22) return say('Ice road: 20 mph, no sudden braking or steering');
+        if (tr.kmh * MPH_PER_KMH > 33) return say('Ice road: 30 mph, no sudden braking or steering');
       } else if (!this.career.data.winterTyres && this.region.snow(tr.x, tr.z, tr.y) > 0.5 && tr.kmh > 25) {
         return say('Snow on the road: take it slowly (winter tyres are in the garage)');
       }
@@ -729,7 +869,11 @@ export class Game {
       const dir = this.guide.arrow;
       if (this.simTime - this.lastIndicated[dir] > 1) return say(`Signal ${dir} (${dir === 'left' ? this.key('Q', '◀') : this.key('E', '▶')}) before you turn, and swing wide with the trailer`);
     }
-    if (tr.fuel < 10) return say('Fuel is low');
+    if (tr.fuel < 22) {
+      const n = this.nearestStation();
+      return say(`Fuel low: ${Math.round(this.gallons)} gal, about ${Math.round(this.rangeMiles)} mi left.${n ? ` Nearest truck stop: ${n.station.name}, ${formatMiles(n.metres)}` : ''}`);
+    }
+    if (!this.inCity(tr.x, tr.z, 30) && this.region.stationAt(tr.x, tr.z) && Math.abs(tr.speed) < 3) return say('Stop alongside a pump to refuel');
     if (this.env.darkness > 0.5 && tr.lights === 0) return say(`It is dark: switch your headlights on (${this.key('L', '💡')})`);
     if (this.traffic.impatience > 6) return say('Traffic is queuing behind you');
     say('');

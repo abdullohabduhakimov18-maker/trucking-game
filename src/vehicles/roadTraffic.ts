@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import { clamp, rand, wrapAngle } from '../core/math';
 import { ROAD_LANE, type Region, type RegionalRoad } from '../core/region';
 import { buildBoxTruck, buildCar, buildRig, type TrafficModel } from './models';
+import { blink, repair, shove, slide, strike, type Impact, type Wreck } from './wreck';
 
 type Point = { x: number; z: number };
 
@@ -15,6 +16,7 @@ interface RoadCar extends TrafficModel {
   x: number; y: number; z: number; heading: number;
   px: number; py: number; pz: number; ph: number;
   lastSpeed: number;
+  wreck: Wreck | null;
 }
 
 const NEAR = 900;
@@ -25,13 +27,15 @@ const NEAR = 900;
  */
 export class RoadTraffic {
   private readonly cars: RoadCar[] = [];
+  /** Crashes since the game last looked. */
+  readonly impacts: Impact[] = [];
 
   constructor(scene: THREE.Scene, private readonly region: Region, count = 16) {
     for (let i = 0; i < count; i++) {
       const m = i % 5 === 2 ? buildRig() : i % 5 === 4 ? buildBoxTruck() : buildCar();
       m.mesh.visible = false;
       scene.add(m.mesh);
-      this.cars.push({ ...m, road: null, t: 0, dir: 1, speed: 0, keen: 1, x: 0, y: 0, z: 0, heading: 0, px: 0, py: 0, pz: 0, ph: 0, lastSpeed: 0 });
+      this.cars.push({ ...m, road: null, t: 0, dir: 1, speed: 0, keen: 1, x: 0, y: 0, z: 0, heading: 0, px: 0, py: 0, pz: 0, ph: 0, lastSpeed: 0, wreck: null });
     }
   }
 
@@ -48,6 +52,7 @@ export class RoadTraffic {
   }
 
   private spawn(car: RoadCar, tx: number, tz: number, min: number): void {
+    if (car.wreck) { repair(car); car.wreck = null; }
     car.road = null;
     car.mesh.visible = false;
     for (let tries = 0; tries < 12; tries++) {
@@ -59,7 +64,7 @@ export class RoadTraffic {
       const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
       if (this.cars.some((o) => o !== car && o.road === road && o.dir === dir && Math.abs(o.t - t) < 40)) continue;
       Object.assign(car, { road, t, dir, keen: car.heavy ? rand(0.85, 0.95) : rand(0.9, 1.1) });
-      car.speed = (road.limit(t) * 0.44704) * car.keen * (car.heavy ? 1 : 1.25);
+      car.speed = (Math.min(65, road.limit(t)) * 0.44704) * car.keen * (car.heavy ? 1 : 1.1);
       this.pose(car);
       car.px = car.x; car.py = car.y; car.pz = car.z; car.ph = car.heading;
       car.mesh.visible = true;
@@ -76,9 +81,17 @@ export class RoadTraffic {
       if (!car.road) { if (on) this.spawn(car, tx, tz, 350); continue; }
       car.px = car.x; car.py = car.y; car.pz = car.z; car.ph = car.heading;
       car.lastSpeed = car.speed;
+      if (car.wreck) {
+        const w = car.wreck;
+        slide(car, w, dt);
+        car.y = this.region.surface(car.x, car.z);
+        const far = Math.hypot(car.x - tx, car.z - tz);
+        if ((w.age > 30 && far > 80) || w.age > 120 || far > NEAR + 150) this.spawn(car, tx, tz, 450);
+        continue;
+      }
       const road = car.road;
       // Cars drive a little faster than the truck limit; heavy vehicles keep to it.
-      let target = (road.limit(car.t) * 0.44704) * car.keen * (car.heavy ? 1 : 1.25);
+      let target = (Math.min(65, road.limit(car.t)) * 0.44704) * car.keen * (car.heavy ? 1 : 1.1);
       // Leader: another vehicle in this lane, or the rig anywhere across our lane.
       let gap = Infinity, leader = target;
       for (const o of this.cars) {
@@ -89,7 +102,8 @@ export class RoadTraffic {
         if (g < gap) { gap = g; leader = o.speed; }
       }
       const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
-      for (const p of body) {
+      const wrecks = this.cars.filter((o) => o.wreck && o.road && Math.hypot(o.x - car.x, o.z - car.z) < 90);
+      for (const p of wrecks.length ? [...body, ...wrecks] : body) {
         const rx = p.x - car.x, rz = p.z - car.z;
         const ahead = rx * fx + rz * fz;
         if (ahead <= 0 || ahead > 80) continue;
@@ -108,30 +122,56 @@ export class RoadTraffic {
     }
   }
 
-  /** Separates vehicles that touch the rig. Returns the worst impact speed, m/s. */
-  collide(body: Point[], truckSpeed: number): number {
+  /** Contact with the rig: a nudge at walking pace, a crash above it (see wreck.ts). Returns the worst impact speed, m/s. */
+  collide(body: Point[], truckSpeed: number, truckHeading = 0): number {
     let worst = 0;
+    const tvx = -Math.sin(truckHeading) * truckSpeed, tvz = -Math.cos(truckHeading) * truckSpeed;
     for (const car of this.cars) {
       if (!car.road) continue;
       const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
+      let hit: Point | null = null, overlap = 0;
       for (const off of [car.length * 0.3, -car.length * 0.3]) {
         const cx = car.x + fx * off, cz = car.z + fz * off;
         for (const p of body) {
           const d = Math.hypot(cx - p.x, cz - p.z);
-          if (d > 2.4) continue;
-          worst = Math.max(worst, Math.abs(car.speed - Math.abs(truckSpeed) * 0.5));
-          car.t -= (2.4 - d) * car.dir;
-          car.speed = 0;
-          this.pose(car);
+          if (d > 2.4 || 2.4 - d < overlap) continue;
+          overlap = 2.4 - d; hit = p;
         }
+      }
+      if (!hit) continue;
+      const cvx = car.wreck ? car.wreck.vx : fx * car.speed, cvz = car.wreck ? car.wreck.vz : fz * car.speed;
+      const rel = Math.hypot(tvx - cvx, tvz - cvz);
+      let nx = car.x - hit.x, nz = car.z - hit.z;
+      const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+      if (car.wreck && (rel <= 2 || car.wreck.cool > 0)) { shove(car, car.wreck, nx, nz, overlap, tvx, tvz); continue; }
+      if (rel > 2) {
+        const r = strike(car, car.wreck, hit.x, hit.z, tvx, tvz, rel);
+        car.wreck = r.wreck;
+        car.x += nx * overlap; car.z += nz * overlap;
+        worst = Math.max(worst, rel);
+        this.impacts.push(r.impact);
+      } else {
+        car.t -= overlap * car.dir;
+        car.speed = 0;
+        this.pose(car);
       }
     }
     return worst;
   }
 
+  *steaming(): Generator<{ x: number; z: number; heading: number; length: number }> {
+    for (const c of this.cars) if (c.wreck && c.road && c.wreck.steaming > 0) yield c;
+  }
+
   sync(alpha: number, night: number): void {
     for (const c of this.cars) {
       if (!c.road) continue;
+      if (c.wreck) {
+        blink(c, c.wreck);
+        c.mesh.position.set(c.px + (c.x - c.px) * alpha, c.py + (c.y - c.py) * alpha, c.pz + (c.z - c.pz) * alpha);
+        c.mesh.rotation.set(0, c.ph + wrapAngle(c.heading - c.ph) * alpha, c.wreck.roll);
+        continue;
+      }
       const braking = c.speed < 0.5 || c.speed < c.lastSpeed - 0.01;
       c.lights.brake.emissiveIntensity = braking ? 6 : 1.2 + night * 2.5;
       for (const h of c.lights.head) (h.material as THREE.SpriteMaterial).opacity = night * 0.85;

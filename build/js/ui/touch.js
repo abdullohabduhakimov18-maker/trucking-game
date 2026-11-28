@@ -21,6 +21,7 @@ const ACTIONS = [
     { id: 'eb', label: 'EB', key: 'KeyB', title: 'Engine brake' },
     { id: 'lights', label: '💡', key: 'KeyL', title: 'Headlights' },
     { id: 'horn', label: '📯', title: 'Horn', hold: 'horn' },
+    { id: 'fuel', label: '⛽', title: 'Hold at a pump to refuel', hold: 'refuel' },
     { id: 'cam', label: '🎥', key: 'KeyC', title: 'Camera' },
     { id: 'recover', label: '↺', key: 'KeyR', title: 'Recover onto the road' },
     { id: 'pause', label: 'II', key: 'KeyP', title: 'Pause' },

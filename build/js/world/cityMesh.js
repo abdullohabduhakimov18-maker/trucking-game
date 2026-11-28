@@ -3,6 +3,7 @@ import { AVENUES, DIR_VEC, LINES, STREETS, axisOf, inBounds, lineAt, nodePos, ri
 import { CURB_HEIGHT, LANE_W, ROAD_HALF, SIDEWALK, STOP_LINE } from '../core/config.js';
 import { FONT, MAT, PaintedTexture, PartBuilder, glowTexture, normalMapFromHeight, paintSignPanel, registerWetSurface, signMaterial, standard, tileNoise, } from '../core/gfx.js';
 import { fbm } from '../core/noise.js';
+import { CAR_PAINT, buildCar } from '../vehicles/models.js';
 import { seededRandom } from '../core/noise.js';
 import { broadleafGeometry } from './vegetation.js';
 const SHOP_BAND = 4.5; // height of the ground-floor shopfront band
@@ -337,6 +338,8 @@ export class CityMesh {
         this.nightMaterials = [];
         this.heads = new Map();
         this.lampGlow = null;
+        /** Every tree trunk in town, for collisions. */
+        this.trunks = [];
         this.buildStreets();
         this.buildBlocks();
         this.buildBuildings();
@@ -389,15 +392,38 @@ export class CityMesh {
         this.group.add(mesh(segs.build(), laneMat), mesh(boxes.build(), boxMat), mesh(paint.build(), paintMat));
     }
     buildBlocks() {
-        const tops = new QuadBatch(), curbs = new QuadBatch(), grass = new QuadBatch(), paths = new QuadBatch(), yard = new QuadBatch();
+        const tops = new QuadBatch(), curbs = new QuadBatch(), grass = new QuadBatch(), paths = new QuadBatch(), yard = new QuadBatch(), stalls = new QuadBatch();
         const parkTrees = [];
         const rnd = seededRandom(5);
         for (const b of this.city.blocks) {
             const c = b.curb;
             if (b.kind === 'depot')
                 continue; // paved by the depot itself
-            tops.flat(c, CURB_HEIGHT, 2.4);
-            boxWalls(curbs, c, -0.05, CURB_HEIGHT, 1, 0, 1);
+            const flats = [b.alley, b.lot].filter((f) => !!f);
+            if (!flats.length) {
+                tops.flat(c, CURB_HEIGHT, 2.4);
+                boxWalls(curbs, c, -0.05, CURB_HEIGHT, 1, 0, 1);
+            }
+            else {
+                // Cut the pavement into cells around the alley and car park, which sit at road level.
+                const xs = [...new Set([c.x0, c.x1, ...flats.flatMap((f) => [f.x0, f.x1])].map((v) => Math.max(c.x0, Math.min(c.x1, v))))].sort((a, q) => a - q);
+                const zs = [...new Set([c.z0, c.z1, ...flats.flatMap((f) => [f.z0, f.z1])].map((v) => Math.max(c.z0, Math.min(c.z1, v))))].sort((a, q) => a - q);
+                for (let xi = 0; xi < xs.length - 1; xi++)
+                    for (let zi = 0; zi < zs.length - 1; zi++) {
+                        const cell = { x0: xs[xi], x1: xs[xi + 1], z0: zs[zi], z1: zs[zi + 1] };
+                        if (cell.x1 - cell.x0 < 0.01 || cell.z1 - cell.z0 < 0.01)
+                            continue;
+                        const mx = (cell.x0 + cell.x1) / 2, mz = (cell.z0 + cell.z1) / 2;
+                        if (flats.some((f) => mx > f.x0 && mx < f.x1 && mz > f.z0 && mz < f.z1))
+                            yard.flat(cell, 0.012, 6);
+                        else {
+                            tops.flat(cell, CURB_HEIGHT, 2.4);
+                            boxWalls(curbs, cell, -0.05, CURB_HEIGHT, 1, 0, 1);
+                        }
+                    }
+                if (b.alley && b.lot)
+                    this.carPark(b.alley, b.lot, stalls, parkTrees);
+            }
             if (b.kind === 'park') {
                 const inner = { x0: c.x0 + SIDEWALK, z0: c.z0 + SIDEWALK, x1: c.x1 - SIDEWALK, z1: c.z1 - SIDEWALK };
                 grass.flat(inner, CURB_HEIGHT + 0.01, 6);
@@ -445,9 +471,70 @@ export class CityMesh {
         grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
         const yardTex = plainTexture(78, 4);
         this.group.add(mesh(tops.build(), registerWetSurface(new THREE.MeshStandardMaterial({ map: paving, roughness: 0.9 }))), mesh(curbs.build(), standard(0x8f8b84, 0.9)), mesh(yard.build(), registerWetSurface(new THREE.MeshStandardMaterial({ map: yardTex, roughness: 0.85 }))));
+        if (!stalls.empty)
+            this.group.add(mesh(stalls.build(), registerWetSurface(new THREE.MeshStandardMaterial({ color: 0xeeeee6, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 }))));
+        this.parkedCars();
         if (!grass.empty)
             this.group.add(mesh(grass.build(), new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 })), mesh(paths.build(), standard(0xb9a98c, 0.95)));
         this.trees(parkTrees, 1.0);
+    }
+    /** Painted bay lines either side of the alley through a car park, and trees in the strips behind. */
+    carPark(alley, lot, stalls, trees) {
+        const alongZ = alley.z1 - alley.z0 > alley.x1 - alley.x0;
+        const half = alongZ ? (alley.x1 - alley.x0) / 2 : (alley.z1 - alley.z0) / 2;
+        const c = alongZ ? (alley.x0 + alley.x1) / 2 : (alley.z0 + alley.z1) / 2;
+        const BAY = 2.8, DEPTH = 5.4, W = 0.12;
+        const from = (alongZ ? lot.z0 : lot.x0) + 1, to = (alongZ ? lot.z1 : lot.x1) - 1;
+        for (const side of [-1, 1]) {
+            const n0 = c + side * half, n1 = c + side * (half + DEPTH);
+            const lo = Math.min(n0, n1), hi = Math.max(n0, n1);
+            for (let a = from; a <= to - BAY / 2 + 0.01; a += BAY) {
+                stalls.flat(alongZ ? { x0: lo, x1: hi, z0: a - W / 2, z1: a + W / 2 } : { x0: a - W / 2, x1: a + W / 2, z0: lo, z1: hi }, 0.02, 1);
+            }
+            // Back line of the bays, then trees in the planted strip behind.
+            const back = c + side * (half + DEPTH);
+            stalls.flat(alongZ ? { x0: back - W / 2, x1: back + W / 2, z0: from, z1: to } : { x0: from, x1: to, z0: back - W / 2, z1: back + W / 2 }, 0.02, 1);
+            const strip = c + side * (half + DEPTH + 4);
+            const edge = alongZ ? (side > 0 ? lot.x1 : lot.x0) : (side > 0 ? lot.z1 : lot.z0);
+            if (Math.abs(edge - c) > half + DEPTH + 6)
+                for (let a = from + 3; a < to - 2; a += 9)
+                    trees.push(alongZ ? [strip, a] : [a, strip]);
+        }
+    }
+    /** Parked cars, drawn as instances of a handful of models so hundreds cost a few draw calls. */
+    parkedCars() {
+        const parked = this.city.parked;
+        if (!parked.length)
+            return;
+        const kinds = ['sedan', 'suv', 'pickup', 'hatch', 'sedan', 'suv', 'van', 'pickup'];
+        const templates = kinds.map((k) => buildCar(k, true));
+        const groups = templates.map(() => []);
+        for (const p of parked)
+            groups[p.seed % templates.length].push(p);
+        const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+        templates.forEach((t, k) => {
+            const list = groups[k];
+            if (!list.length)
+                return;
+            t.mesh.children.forEach((child) => {
+                if (!(child instanceof THREE.Mesh))
+                    return;
+                // The body paint varies car to car: a white base tinted per instance.
+                const mat = child.material;
+                const isPaint = mat instanceof THREE.MeshPhysicalMaterial && mat.clearcoat > 0.5 && mat !== MAT.glass;
+                const useMat = isPaint ? (() => { const c = mat.clone(); c.color.setHex(0xffffff); return c; })() : mat;
+                const inst = new THREE.InstancedMesh(child.geometry, useMat, list.length);
+                const tint = new THREE.Color();
+                list.forEach((p, i) => {
+                    inst.setMatrixAt(i, m.compose(pos.set(p.x, 0, p.z), q.setFromAxisAngle(up, p.heading), one));
+                    if (isPaint)
+                        inst.setColorAt(i, tint.setHex(CAR_PAINT[p.seed % CAR_PAINT.length]));
+                });
+                inst.castShadow = true;
+                inst.receiveShadow = true;
+                this.group.add(inst);
+            });
+        });
     }
     buildBuildings() {
         const walls = STYLES.map(() => new QuadBatch());
@@ -489,6 +576,8 @@ export class CityMesh {
     trees(points, scale) {
         if (!points.length)
             return;
+        for (const [x, z] of points)
+            this.trunks.push({ x, z });
         const geo = broadleafGeometry();
         const inst = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), points.length);
         const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);

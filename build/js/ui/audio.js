@@ -213,4 +213,30 @@ export class EngineAudio {
     tick() { this.burst('highpass', 3000, 0.12, 0.03); }
     /** Air brakes releasing. */
     airHiss() { this.burst('highpass', 2500, 0.1, 0.7); }
+    /**
+     * A collision: a low crunch of bodywork, a sharp crack of breaking glass and the ring of
+     * struck metal, all louder for a harder hit (`speed` in m/s).
+     */
+    crash(speed) {
+        const { ctx, n } = this;
+        if (!ctx || !n || this.muted)
+            return;
+        const k = Math.min(1, speed / 12);
+        this.burst('lowpass', 380, 0.6 + k * 0.9, 0.35 + k * 0.5); // crunch
+        this.burst('bandpass', 1400, 0.25 + k * 0.5, 0.25 + k * 0.3); // tearing panels
+        if (speed > 3)
+            this.burst('highpass', 5000, 0.2 + k * 0.35, 0.5 + k * 0.6); // glass
+        const now = ctx.currentTime;
+        for (const f of [212, 331, 497, 743]) {
+            const o = ctx.createOscillator();
+            o.type = 'triangle';
+            o.frequency.value = f * (0.9 + Math.random() * 0.2);
+            const g = ctx.createGain();
+            g.gain.setValueAtTime(0.05 + k * 0.08, now);
+            g.gain.exponentialRampToValueAtTime(0.0001, now + 0.4 + k * 0.6);
+            o.connect(g).connect(n.master);
+            o.start(now);
+            o.stop(now + 1.2);
+        }
+    }
 }

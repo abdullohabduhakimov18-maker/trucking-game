@@ -4,6 +4,7 @@ const BINDINGS = {
     left: ['KeyA', 'ArrowLeft'],
     right: ['KeyD', 'ArrowRight'],
     horn: ['KeyH'],
+    refuel: ['KeyF'],
 };
 /** Keys whose browser default (scrolling, focus moves) must not fire while driving. */
 const CAPTURED = new Set([...Object.values(BINDINGS).flat(), 'Space', 'Tab', 'ShiftLeft', 'ShiftRight']);
@@ -48,6 +49,7 @@ export class Input {
             left: any('left') || this.touch.has('left'),
             right: any('right') || this.touch.has('right'),
             horn: any('horn') || this.touch.has('horn'),
+            refuel: any('refuel') || this.touch.has('refuel'),
             steer: this.analogSteer ?? undefined,
         };
     }
@@ -66,6 +68,7 @@ export const KEY_HELP = [
     ['V', 'Mirrors on / off'],
     ['C', 'Camera: chase, cab, high'],
     ['H', 'Horn'],
+    ['F', 'Hold at a truck-stop pump to refuel'],
     ['R', 'Recover the truck onto the road'],
     ['M', 'Sound on / off'],
     ['− / =', 'Volume down / up'],

@@ -33,6 +33,8 @@ class Meter {
 
 export interface DashReadout {
   kmh: number; limit: number; gear: string; automatic: boolean; rpm: number; fuel: number; air: number; damage: number; money: number;
+  /** Fuel in gallons and the range it gives, for the gauge label. */
+  fuelText?: string;
   indicatorLeft: boolean; indicatorRight: boolean; parkingBrake: boolean; engineBrake: boolean; lights: number;
 }
 
@@ -47,6 +49,7 @@ const TRAILER_NAMES: Record<string, string> = {
 
 /** Builds and updates every piece of on-screen UI. */
 export class Hud {
+  private readonly fuelLabel = el('span', 'fuellabel', 'Fuel');
   readonly minimap: HTMLCanvasElement = el('canvas', 'minimap');
   private readonly jobSign = el('div', 'sign job hidden');
   private readonly jobDest = el('span');
@@ -106,7 +109,7 @@ export class Hud {
       this.limit,
       el('div', 'gear', this.gear, this.gearMode),
       el('div', 'gauges',
-        el('span', '', 'RPM'), this.rpm.root, el('span', '', 'Fuel'), this.fuel.root,
+        el('span', '', 'RPM'), this.rpm.root, this.fuelLabel, this.fuel.root,
         el('span', '', 'Air'), this.air.root, el('span', '', 'Damage'), this.damage.root),
       el('div', 'icons', this.icons.left, this.icons.park, this.icons.eb, this.icons.lights, this.icons.right));
 
@@ -123,7 +126,7 @@ export class Hud {
       el('div', 'boardgrid',
         el('div', '', el('h3', '', 'Available loads'), this.offerGrid),
         el('div', 'side', this.careerBox, el('h3', '', 'Garage'), this.garage)),
-      isTouch ? el('div', 'keys', 'Tap a load to take it') : el('div', 'keys', 'Press ', kbd('1'), '–', kbd('6'), ' to take a load · ', kbd('F1'), ' for all controls')));
+      isTouch ? el('div', 'keys', 'Tap a load to take it') : el('div', 'keys', 'Press ', kbd('1'), '–', kbd('0'), ' to take a load · ', kbd('F1'), ' for all controls')));
 
     this.result = el('div', 'overlay hidden', el('div', 'sign res', this.resultTitle, this.resultStars, this.resultRows, el('div', 'actions', this.resultButton)));
 
@@ -276,6 +279,7 @@ export class Hud {
     this.gearMode.textContent = d.automatic ? 'auto' : 'manual';
     this.rpm.set(((d.rpm - 500) / 1700) * 100, d.rpm > 1950);
     this.fuel.set(d.fuel, d.fuel < 15);
+    if (d.fuelText !== undefined && this.fuelLabel.textContent !== d.fuelText) this.fuelLabel.textContent = d.fuelText;
     this.air.set((d.air / 8.5) * 100, d.air < 5.5);
     this.damage.set(d.damage);
     this.icons.left.classList.toggle('on', d.indicatorLeft);

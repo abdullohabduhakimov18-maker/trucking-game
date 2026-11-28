@@ -5,6 +5,8 @@ export interface Controls {
   left: boolean;
   right: boolean;
   horn: boolean;
+  /** Held at a pump to fill the tanks. */
+  refuel: boolean;
   /** Analogue steering from a touch wheel or phone tilt, -1 (left) to 1 (right), when in use. */
   steer?: number;
 }
@@ -17,12 +19,13 @@ const BINDINGS: Record<Bound, readonly string[]> = {
   left: ['KeyA', 'ArrowLeft'],
   right: ['KeyD', 'ArrowRight'],
   horn: ['KeyH'],
+  refuel: ['KeyF'],
 };
 
 /** Keys whose browser default (scrolling, focus moves) must not fire while driving. */
 const CAPTURED = new Set([...Object.values(BINDINGS).flat(), 'Space', 'Tab', 'ShiftLeft', 'ShiftRight']);
 
-type TouchControl = 'throttle' | 'brake' | 'left' | 'right' | 'horn';
+type TouchControl = 'throttle' | 'brake' | 'left' | 'right' | 'horn' | 'refuel';
 
 /** Keyboard (W A S D or arrows) plus on-screen touch buttons. */
 export class Input {
@@ -67,6 +70,7 @@ export class Input {
       left: any('left') || this.touch.has('left'),
       right: any('right') || this.touch.has('right'),
       horn: any('horn') || this.touch.has('horn'),
+      refuel: any('refuel') || this.touch.has('refuel'),
       steer: this.analogSteer ?? undefined,
     };
   }
@@ -86,6 +90,7 @@ export const KEY_HELP: ReadonlyArray<readonly [string, string]> = [
   ['V', 'Mirrors on / off'],
   ['C', 'Camera: chase, cab, high'],
   ['H', 'Horn'],
+  ['F', 'Hold at a truck-stop pump to refuel'],
   ['R', 'Recover the truck onto the road'],
   ['M', 'Sound on / off'],
   ['− / =', 'Volume down / up'],

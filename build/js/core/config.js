@@ -11,7 +11,7 @@ export const CURB_HEIGHT = 0.15;
 /** Truck and drivetrain. */
 export const TRACTOR_MASS = 8000; // kg
 export const TRAILER_MASS = 7000; // kg, empty
-export const SPEED_LIMITER = 29.1; // m/s: US fleet trucks are governed to about 65 mph
+export const SPEED_LIMITER = 33.6; // m/s: governed to 75 mph
 export const WHEELBASE = 3.9;
 export const WHEEL_RADIUS = 0.53;
 /** A 10.4 m city semi-trailer (a full-length 13.6 m trailer is unwieldy in town). */
@@ -25,11 +25,13 @@ export const HALF_TRUCK_WIDTH = 1.3;
 /** Lateral acceleration, in m/s^2, above which the rig starts to scrub and slide wide (dry road). */
 export const GRIP_LIMIT = 4.2;
 /** Truck speed limit in the city, mph. */
-export const CITY_LIMIT = 30;
+export const CITY_LIMIT = 50;
 export const FUEL_PRICE_PER_PERCENT = 1.8;
 /** Game time runs this many times faster than real time. */
 export const TIME_SCALE = 12;
 /** Simulation runs at a fixed rate so driving speed never depends on frame rate. */
 /** Phones and tablets: lighter rendering and touch controls. */
 export const MOBILE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+/** Diesel the rig's two saddle tanks hold, US gallons. */
+export const TANK_GALLONS = 200;
 export const SIM_HZ = 120;

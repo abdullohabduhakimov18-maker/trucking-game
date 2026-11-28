@@ -1,3 +1,4 @@
+import { blink, repair, shove, slide, strike, type Impact, type Wreck } from './wreck';
 import * as THREE from 'three';
 import {
   DIR_VEC, LINES, axisOf, inBounds, nodePos, opposite, rightOf, signalAt, step, turnOf, type Dir, type Node,
@@ -91,6 +92,8 @@ interface Car extends TrafficModel {
   px: number; pz: number; ph: number;
   waiting: number;
   lastSpeed: number;
+  /** Set once the car has been hit: it is out of traffic until towed. */
+  wreck: Wreck | null;
 }
 
 type Point = { x: number; z: number };
@@ -104,13 +107,15 @@ const NEAR = 430;
 export class Traffic {
   private readonly cars: Car[] = [];
   private body: Point[] = [];
+  /** Crashes since the game last looked: it drains this list for sound, debris and damage. */
+  readonly impacts: Impact[] = [];
   time = 0;
 
   constructor(scene: THREE.Scene, count = 34) {
     for (let i = 0; i < count; i++) {
-      const m = i % 9 === 4 ? buildBoxTruck() : buildCar();
+      const m = i % 9 === 4 ? buildBoxTruck() : i === 7 ? buildCar('police') : buildCar();
       scene.add(m.mesh);
-      const car = { ...m, s: 0, speed: 0, desired: 0, phase: 'lane', node: { i: 0, j: 0 }, dir: 0, lane: 0, nextDir: 0, x: 0, z: 0, heading: 0, px: 0, pz: 0, ph: 0, waiting: 0, lastSpeed: 0 } as unknown as Car;
+      const car = { ...m, s: 0, speed: 0, desired: 0, phase: 'lane', node: { i: 0, j: 0 }, dir: 0, lane: 0, nextDir: 0, x: 0, z: 0, heading: 0, px: 0, pz: 0, ph: 0, waiting: 0, lastSpeed: 0, wreck: null } as unknown as Car;
       this.cars.push(car);
     }
   }
@@ -141,6 +146,7 @@ export class Traffic {
   }
 
   private spawn(car: Car, nearX: number, nearZ: number, min: number, max: number): void {
+    if (car.wreck) { repair(car); car.wreck = null; car.mesh.visible = true; }
     for (let tries = 0; tries < 40; tries++) {
       const from = { i: Math.floor(Math.random() * LINES), j: Math.floor(Math.random() * LINES) };
       const d = Math.floor(Math.random() * 4) as Dir;
@@ -209,6 +215,7 @@ export class Traffic {
     for (const car of this.cars) {
       car.px = car.x; car.pz = car.z; car.ph = car.heading;
       car.lastSpeed = car.speed;
+      if (car.wreck) { this.stepWreck(car, car.wreck, dt, truckX, truckZ); continue; }
       const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
       const half = car.length / 2;
       let gap = Infinity, leader = car.desired;
@@ -268,31 +275,87 @@ export class Traffic {
     }
   }
 
-  /** Separates cars that touch the rig. Returns the worst impact speed, m/s. */
-  collide(body: Point[], truckSpeed: number): number {
+  /** A wreck slides to rest, can knock into other cars, and is towed away once out of the way. */
+  private stepWreck(car: Car, w: Wreck, dt: number, truckX: number, truckZ: number): void {
+    const moving = slide(car, w, dt);
+    if (moving && car.speed > 1.5) {
+      for (const o of this.cars) {
+        if (o === car || Math.hypot(o.x - car.x, o.z - car.z) > (o.length + car.length) * 0.35 + 0.9) continue;
+        // Chain reaction: the wreck shunts whatever it slides into.
+        if (o.wreck && o.wreck.cool > 0) continue;
+        const r = strike(o, o.wreck, (o.x + car.x) / 2, (o.z + car.z) / 2, w.vx, w.vz, car.speed * 0.8);
+        o.wreck = r.wreck;
+        this.impacts.push({ ...r.impact, speed: r.impact.speed * 0.6 });
+        w.vx *= 0.4; w.vz *= 0.4;
+        w.cool = 0.5;
+      }
+    }
+    car.waiting = 0;
+    const far = Math.hypot(car.x - truckX, car.z - truckZ);
+    // The tow truck comes once the player has moved on, or after a long while anyway.
+    if ((w.age > 30 && far > 70) || w.age > 120 || far > NEAR + 200) this.spawn(car, truckX, truckZ, 220, NEAR);
+  }
+
+  /**
+   * Contact between the rig and traffic. A touch at walking pace just nudges a car back; anything
+   * harder is a crash: the car is thrown, spun and crumpled (see wreck.ts) and reported in `impacts`.
+   * Returns the worst impact speed, m/s.
+   */
+  collide(body: Point[], truckSpeed: number, truckHeading = 0): number {
     let worst = 0;
     if (this.dormant) return 0;
+    const tvx = -Math.sin(truckHeading) * truckSpeed, tvz = -Math.cos(truckHeading) * truckSpeed;
     for (const car of this.cars) {
       const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
+      const cvx = car.wreck ? car.wreck.vx : fx * car.speed, cvz = car.wreck ? car.wreck.vz : fz * car.speed;
+      let hit: Point | null = null, overlap = 0;
       for (const off of [car.length * 0.3, -car.length * 0.3]) {
         const cx = car.x + fx * off, cz = car.z + fz * off;
         for (const p of body) {
           const d = Math.hypot(cx - p.x, cz - p.z);
-          if (d > 2.4) continue;
-          worst = Math.max(worst, Math.abs(car.speed - Math.abs(truckSpeed) * 0.5));
-          car.s = Math.max(0, car.s - (2.4 - d));
-          car.speed = 0;
-          const q = car.path.at(car.s);
-          car.x = q.x; car.z = q.z;
+          if (d > 2.4 || 2.4 - d < overlap) continue;
+          overlap = 2.4 - d;
+          hit = p;
         }
+      }
+      if (!hit) continue;
+      const rel = Math.hypot(tvx - cvx, tvz - cvz);
+      if (car.wreck && (rel <= 2 || car.wreck.cool > 0)) {
+        let nx = car.x - hit.x, nz = car.z - hit.z;
+        const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+        shove(car, car.wreck, nx, nz, overlap, tvx, tvz);
+      } else if (rel > 2 || car.wreck) {
+        const r = strike(car, car.wreck, hit.x, hit.z, tvx, tvz, rel);
+        const fresh = !car.wreck && rel > 2;
+        car.wreck = r.wreck;
+        // Keep it clear of the rig.
+        car.x += r.impact.dx * overlap; car.z += r.impact.dz * overlap;
+        if (rel > 2) { worst = Math.max(worst, rel); this.impacts.push(r.impact); }
+        if (fresh) car.speed = Math.hypot(r.wreck.vx, r.wreck.vz);
+      } else {
+        car.s = Math.max(0, car.s - overlap);
+        car.speed = 0;
+        const q = car.path.at(car.s);
+        car.x = q.x; car.z = q.z;
       }
     }
     return worst;
   }
 
+  /** Wrecks with a steaming radiator, for the game to puff steam from. */
+  *steaming(): Generator<{ x: number; z: number; heading: number; length: number }> {
+    for (const c of this.cars) if (c.wreck && c.wreck.steaming > 0 && !this.dormant) yield c;
+  }
+
   /** Brake lights while slowing or stopped; head and tail halos after dark. */
   sync(alpha: number, night = 0): void {
     for (const c of this.cars) {
+      if (c.wreck) {
+        blink(c, c.wreck);
+        c.mesh.position.set(c.px + (c.x - c.px) * alpha, 0, c.pz + (c.z - c.pz) * alpha);
+        c.mesh.rotation.set(0, c.ph + wrapAngle(c.heading - c.ph) * alpha, c.wreck.roll);
+        continue;
+      }
       const braking = c.speed < 0.5 || c.speed < c.lastSpeed - 0.01;
       c.lights.brake.emissiveIntensity = braking ? 6 : 1.2 + night * 2.5;
       for (const h of c.lights.head) (h.material as THREE.SpriteMaterial).opacity = night * 0.85;

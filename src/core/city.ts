@@ -34,7 +34,14 @@ export interface Building extends Rect {
 }
 
 export type BlockKind = 'buildings' | 'park' | 'depot';
-export interface Block { bi: number; bj: number; kind: BlockKind; curb: Rect }
+export interface Block {
+  bi: number; bj: number; kind: BlockKind; curb: Rect;
+  /** Road-level ground inside the block: a service alley right through it and the car park behind the buildings. */
+  alley?: Rect; lot?: Rect;
+}
+
+/** A car parked in a block's car park (static scenery, but solid). */
+export interface ParkedCar { x: number; z: number; heading: number; seed: number }
 
 /** Travel directions: 0 east, 1 south, 2 west, 3 north. */
 export type Dir = 0 | 1 | 2 | 3;
@@ -107,6 +114,7 @@ export class City {
   readonly buildings: Building[] = [];
   /** Solid obstacles: buildings, warehouses, fences. */
   readonly solids: Rect[] = [];
+  readonly parked: ParkedCar[] = [];
   /** Depots in the city; the first is the logistmate hub where every shift starts. */
   readonly depots: Depot[] = [];
   private readonly solidsByBlock = new Map<number, Rect[]>();
@@ -122,7 +130,7 @@ export class City {
         const curb: Rect = { x0: lineAt(bi) + ROAD_HALF, z0: lineAt(bj) + ROAD_HALF, x1: lineAt(bi + 1) - ROAD_HALF, z1: lineAt(bj + 1) - ROAD_HALF };
         const dep = depotBlocks.find(([i, j]) => i === bi && j === bj);
         const kind: BlockKind = dep ? 'depot' : parks.has(`${bi},${bj}`) ? 'park' : 'buildings';
-        const block = { bi, bj, kind, curb };
+        const block: Block = { bi, bj, kind, curb };
         this.blocks.push(block);
         if (kind === 'buildings') this.fillBlock(block, r);
         if (dep) {
@@ -146,14 +154,23 @@ export class City {
     if (list) list.push(rect); else this.solidsByBlock.set(k, [rect]);
   }
 
-  /** Lines each side of a block with buildings of varied width, depth and height. */
+  /**
+   * Lines each side of a block with buildings of varied width, depth and height, leaving a service
+   * alley right through the block (alternately north-south and east-west) and a car park in the
+   * middle behind the buildings, its bays along both sides of the alley.
+   */
   private fillBlock(block: Block, r: () => number): void {
     const b = block.curb;
     const inner: Rect = { x0: b.x0 + SIDEWALK, z0: b.z0 + SIDEWALK, x1: b.x1 - SIDEWALK, z1: b.z1 - SIDEWALK };
     const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
     const downtown = Math.exp(-((cx * cx + cz * cz) / (330 * 330)));
     const height = () => (9 + r() * 16) * (1 + downtown * (1.5 + r() * 2.5));
-    const depthMax = (inner.z1 - inner.z0) * 0.42;
+    const depthMax = (inner.z1 - inner.z0) * 0.3;
+    const ALLEY = 4.6; // half width: a 9 m service road, room for a rig to squeeze through
+    const alongZ = (block.bi + block.bj) % 2 === 0;
+    block.alley = alongZ ? { x0: cx - ALLEY, x1: cx + ALLEY, z0: b.z0 - 0.5, z1: b.z1 + 0.5 } : { x0: b.x0 - 0.5, x1: b.x1 + 0.5, z0: cz - ALLEY, z1: cz + ALLEY };
+    const lot: Rect = { x0: inner.x0 + depthMax + 1, x1: inner.x1 - depthMax - 1, z0: inner.z0 + depthMax + 1, z1: inner.z1 - depthMax - 1 };
+    block.lot = lot;
     const row = (from: number, to: number, place: (a: number, b: number, depth: number) => Rect, faces: Dir) => {
       let a = from;
       while (a < to - 6) {
@@ -164,14 +181,36 @@ export class City {
         const bld: Building = { ...rect, height: height(), style: Math.floor(r() * 5), faces };
         this.buildings.push(bld);
         this.addSolid(block, rect);
-        a += w + (r() < 0.15 ? 3 + r() * 4 : 0); // occasional alley
+        a += w + (r() < 0.12 ? 3 + r() * 4 : 0); // the odd gap between buildings
       }
     };
+    /** A row split around the alley where it crosses. */
+    const split = (from: number, to: number, cut: boolean, centre: number, place: (a: number, b: number, depth: number) => Rect, faces: Dir) => {
+      if (!cut) return row(from, to, place, faces);
+      row(from, centre - ALLEY - 1, place, faces);
+      row(centre + ALLEY + 1, to, place, faces);
+    };
     const ns = depthMax;
-    row(inner.x0, inner.x1, (a, c, d) => ({ x0: a, x1: c, z0: inner.z0, z1: inner.z0 + Math.min(d, ns) }), 3);
-    row(inner.x0, inner.x1, (a, c, d) => ({ x0: a, x1: c, z0: inner.z1 - Math.min(d, ns), z1: inner.z1 }), 1);
-    row(inner.z0 + ns + 1, inner.z1 - ns - 1, (a, c, d) => ({ z0: a, z1: c, x0: inner.x0, x1: inner.x0 + d }), 2);
-    row(inner.z0 + ns + 1, inner.z1 - ns - 1, (a, c, d) => ({ z0: a, z1: c, x0: inner.x1 - d, x1: inner.x1 }), 0);
+    split(inner.x0, inner.x1, alongZ, cx, (a, c, d) => ({ x0: a, x1: c, z0: inner.z0, z1: inner.z0 + Math.min(d, ns) }), 3);
+    split(inner.x0, inner.x1, alongZ, cx, (a, c, d) => ({ x0: a, x1: c, z0: inner.z1 - Math.min(d, ns), z1: inner.z1 }), 1);
+    split(inner.z0 + ns + 1, inner.z1 - ns - 1, !alongZ, cz, (a, c, d) => ({ z0: a, z1: c, x0: inner.x0, x1: inner.x0 + d }), 2);
+    split(inner.z0 + ns + 1, inner.z1 - ns - 1, !alongZ, cz, (a, c, d) => ({ z0: a, z1: c, x0: inner.x1 - d, x1: inner.x1 }), 0);
+    // Parking bays nose-in along both sides of the alley, about half of them taken.
+    const BAY = 2.8, DEPTH = 5.4;
+    const occupancy = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 0.25 : 0.5;
+    for (const side of [-1, 1]) {
+      const from = alongZ ? lot.z0 + 1 : lot.x0 + 1, to = alongZ ? lot.z1 - 1 : lot.x1 - 1;
+      for (let a = from + BAY / 2; a < to - BAY / 2; a += BAY) {
+        if (r() > occupancy) continue;
+        const off = side * (ALLEY + DEPTH / 2);
+        const x = alongZ ? cx + off : a, z = alongZ ? a : cz + off;
+        // Cars park nose-in, facing away from the alley.
+        const heading = alongZ ? (side > 0 ? -Math.PI / 2 : Math.PI / 2) : (side > 0 ? Math.PI : 0);
+        this.parked.push({ x, z, heading, seed: Math.floor(r() * 1e6) });
+        const hw = alongZ ? 2.3 : 0.95, hd = alongZ ? 0.95 : 2.3;
+        this.addSolid(block, { x0: x - hw, x1: x + hw, z0: z - hd, z1: z + hd });
+      }
+    }
   }
 
   blockAt(x: number, z: number): Block | null {
@@ -196,7 +235,10 @@ export class City {
     const b = this.blockAt(x, z);
     if (!b || b.kind === 'depot') return false;
     const c = b.curb;
-    return x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1;
+    if (!(x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1)) return false;
+    // The alley and car park are at road level.
+    for (const f of [b.alley, b.lot]) if (f && x > f.x0 && x < f.x1 && z > f.z0 && z < f.z1) return false;
+    return true;
   }
 
   /** The depot whose lot contains (x, z), if any. */

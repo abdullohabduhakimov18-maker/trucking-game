@@ -6,17 +6,30 @@ A short flyover introduces the map, then your rig waits in the logistmate.uz hub
 
 ## The map
 
-- **Denver**: an 8×8 grid of streets with traffic lights, traffic, pedestrians and four depots.
-- **Commerce City**: refinery and rail-yard town east along Highway 85.
-- **Fort Lupton**: a farm town up I-25, past the junction.
-- **Loveland Pass**: a steep, snowy Rocky Mountain pass up to the ski area.
-- **Lake Dillon**: a frozen lake crossed on a plowed ice road with very little grip. Winter tyres help.
+A scaled-down version of the real country around Denver (about 1:25), with interstates in every direction:
 
-Cargo depends on the destination: electronics and frozen food in the city, steel coils and chemicals to Commerce City, feed and diesel to Fort Lupton, timber and heating oil up the pass, salt and fuel across the ice. The cargo sets the trailer: box, reefer, flatbed (timber, steel coils or pipes), tanker or container.
+- **North on I-25:** Fort Lupton, Fort Collins, then across the line to **Cheyenne, Wyoming**.
+- **East on I-76 / I-70:** Commerce City, then the long haul over the plains to **North Platte, Nebraska**, or **Goodland, Kansas**.
+- **South on I-25:** Colorado Springs and Pueblo, then over Raton Pass to **Santa Fe, New Mexico**.
+- **West on I-70:** up into the Rockies, past Loveland Pass and frozen Lake Dillon (an ice road), through Glenwood Canyon to Grand Junction and **Green River, Utah**.
+
+The South Platte, Arkansas and Colorado rivers and their creeks cut valleys that the highways cross on bridges (the longest over 500 m), with railings you can't drive through. Every destination is a fenced depot with a warehouse and numbered bays. "Welcome to …" signs mark the state lines.
+
+## Fuel
+
+The tanks hold 200 gallons. The gauge shows gallons and the miles they will last at your recent rate of use. When fuel is low the game names the nearest truck stop. To refuel, stop beside a pump at a truck stop (red squares on the map) and hold **F** (⛽ on a phone). You pay the station's price per gallon. If you run dry, press **R** for roadside delivery of 40 gallons ($350).
+
+## Crashes
+
+Cars you hit are thrown and spun, crumple where they were struck, crack their glass and sit with hazards flashing. Debris scatters and radiators steam. Wrecks can shunt other cars, and traffic queues behind them until the tow truck takes them away. Trees are solid. Causing a collision costs a $250 fine on top of the damage.
+
+## The city
+
+Downtown Denver has traffic lights on mast arms, walk signals, and people who cross at the corners when their light is green (traffic waits for them). Service alleys run through the blocks to car parks behind the buildings.
 
 ## Career
 
-You earn money and XP for each delivery and get up to five stars. Stars drop for lateness, damage and fines. As your level rises, farther and harder destinations unlock: Fort Lupton at level 2, Lake Dillon at 3 and Loveland Pass at 4. Spend money in the garage on engine remaps, brake upgrades and winter tyres. Progress is saved in your browser.
+You earn money and XP for each delivery and get up to five stars. Stars drop for lateness, damage and fines. As your level rises, farther and harder destinations unlock: Fort Collins, Pueblo and Cheyenne at level 2; Lake Dillon, Loveland Pass, North Platte and Goodland at 3; Grand Junction and Santa Fe at 4; Green River, Utah at 5. Spend money in the garage on engine remaps, brake upgrades and winter tyres. Progress is saved in your browser.
 
 ## Run it
 
@@ -46,21 +59,22 @@ Hold the phone sideways. Drag the steering wheel at the bottom left, or tap **Ti
 | C | Camera: chase, cab (with dashboard), high |
 | H / M / P / R | Horn / sound / pause / recover onto the road |
 | − / = | Volume |
-| 1–6 | Take a load from the job board |
+| 1–0 | Take a load from the job board |
+| F | Hold at a pump to refuel |
 | Enter | Skip the intro |
 | F1 | All controls |
 
 ## Rules of the road
 
-The game uses US units: mph, miles and feet, and pounds. The truck is governed to 65 mph. The speed limits are:
+The game uses US units: mph, miles and feet, and pounds. The truck is governed to 75 mph. The speed limits are:
 
 | Where | Limit |
 | --- | --- |
-| Depot yards | 5 mph |
-| City | 30 mph |
-| Highways | 55 mph |
-| Towns and the mountain pass | 35 mph |
-| Ice road | 20 mph |
+| Depot yards | 20 mph |
+| City | 50 mph |
+| Interstates and highways | 75 mph |
+| Towns and the mountain pass | 45 mph |
+| Ice road | 30 mph |
 
 You are fined for running red lights, turning without signalling, speeding, driving on the pavement and driving on the wrong side of the road. Collisions damage the cargo and cost repairs.
 
@@ -85,6 +99,7 @@ src/
     truck.ts            tractor and trailer: drivetrain, air brakes, slopes, sway, steering, trailer kinematics, cab interior
     trailers.ts         box, reefer, flatbed, tanker and container trailer bodies and loads
     traffic.ts          city traffic: lanes, turns at intersections, lights, giving way
+    wreck.ts            crash physics and damage for traffic vehicles
     roadTraffic.ts      country-road traffic
     models.ts           truck, car and van models
   world/
@@ -92,7 +107,8 @@ src/
     depots.ts           depot meshes
     terrain.ts          streamed landscape around the camera
     countryside.ts      road surfaces, ice, signs, towns and villages, forests
-    pedestrians.ts      people on the pavements
+    pedestrians.ts      people on the pavements and crosswalks
+    debris.ts           crash debris, steam and smoke
     marker.ts           the destination bay and its beacon
     sky.ts              physical sky, day and night, clouds, stars, rain, fog
     horizon.ts          distant mountains

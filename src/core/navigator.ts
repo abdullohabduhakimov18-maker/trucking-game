@@ -21,19 +21,21 @@ export interface Guidance {
   route: Array<{ x: number; z: number }>;
 }
 
-/** Where each country road leads: its start and end, as network places. */
-const ENDS: Record<string, [string, string]> = {
-  chirchiq: ['CITY', 'chirchiq'], north: ['CITY', 'J1'], bostanliq: ['J1', 'bostanliq'], chimgan: ['J1', 'chimgan'], charvak: ['CITY', 'charvak'],
-};
-/** City exits: the boundary intersection each country road leaves from, and the direction out. */
-const EXITS: Record<string, { node: Node; out: Dir }> = {
-  chirchiq: { node: { i: 8, j: 4 }, out: 0 }, north: { node: { i: 4, j: 0 }, out: 3 }, charvak: { node: { i: 0, j: 4 }, out: 2 },
-};
 const SIDE_OUT: Record<Side, Dir> = { south: 1, north: 3, east: 0, west: 2 };
 
 /** Turn-by-turn directions anywhere in the city and region. */
 export class Navigator {
-  constructor(private readonly city: City, private readonly region: Region) {}
+  /** Where each country road leads: [from, to] network places. */
+  private readonly ENDS: Record<string, [string, string]> = {};
+  /** City exits: the boundary intersection each road leaves from, and the direction out. */
+  private readonly EXITS: Record<string, { node: Node; out: Dir }> = {};
+
+  constructor(private readonly city: City, private readonly region: Region) {
+    for (const r of region.roads) {
+      this.ENDS[r.id] = [r.from, r.to];
+      if (r.exit) this.EXITS[r.id] = r.exit;
+    }
+  }
 
   private road(id: string): RegionalRoad { return this.region.roads.find((r) => r.id === id)!; }
 
@@ -51,7 +53,7 @@ export class Navigator {
       if (s.at === to) return s.path;
       if (seen.has(s.at)) continue;
       seen.add(s.at);
-      for (const [id, [a, b]] of Object.entries(ENDS)) {
+      for (const [id, [a, b]] of Object.entries(this.ENDS)) {
         const len = this.road(id).length;
         if (a === s.at) queue.push({ at: b, path: [...s.path, [id, 1]], cost: s.cost + len });
         if (b === s.at) queue.push({ at: a, path: [...s.path, [id, -1]], cost: s.cost + len });
@@ -121,7 +123,7 @@ export class Navigator {
     // Leaving the city: head for the exit of the first country road on the way.
     const path = this.roadPath('CITY', this.placeOf(target))!;
     const [firstId] = path[0];
-    const exit = EXITS[firstId];
+    const exit = this.EXITS[firstId];
     const roadLen = path.reduce((a, [id]) => a + this.road(id).length, 0);
     const toward = target.place;
     if (node.i === exit.node.i && node.j === exit.node.j && inDir === exit.out) {
@@ -145,7 +147,8 @@ export class Navigator {
       if (!started) continue;
       const t0 = id === fromId ? fromT : dir > 0 ? 0 : road.length;
       const t1 = dir > 0 ? road.length : 0;
-      for (let k = 0; k <= 30; k++) { const p = road.at(t0 + ((t1 - t0) * k) / 30); pts.push({ x: p.x, z: p.z }); }
+      const n = Math.max(4, Math.ceil(Math.abs(t1 - t0) / 40));
+      for (let k = 0; k <= n; k++) { const p = road.at(t0 + ((t1 - t0) * k) / n); pts.push({ x: p.x, z: p.z }); }
     }
     pts.push(target.place === 'City' ? target.gate : { x: (target.lot.x0 + target.lot.x1) / 2, z: (target.lot.z0 + target.lot.z1) / 2 });
     return pts;
@@ -164,17 +167,17 @@ export class Navigator {
       if (target.place === 'City') return { arrow: 'straight', text: `Continue into the city towards ${target.name}`, distance: toEnd, remaining: toEnd + 400, route };
       return { arrow: 'straight', text: `Continue on ${road.name} to ${target.name}`, distance: toEnd, remaining: toEnd, route };
     }
-    const via = ENDS[roadId][want > 0 ? 1 : 0];
+    const via = this.ENDS[roadId][want > 0 ? 1 : 0];
     if (via === 'CITY') return { arrow: 'straight', text: `Continue into the city, then follow the GPS towards ${target.place === 'City' ? 'Denver' : target.place}`, distance: toEnd, remaining: toEnd + rest + 600, route };
     const [nextId, nextDir] = path[k + 1];
     const next = this.road(nextId);
     const endHeading = road.at(want > 0 ? road.length : 0).heading + (want > 0 ? 0 : Math.PI);
     const nextHeading = next.at(nextDir > 0 ? 0 : next.length).heading + (nextDir > 0 ? 0 : Math.PI);
     const turn = wrapAngle(nextHeading - endHeading);
-    const name = nextId === 'north' ? 'the city' : nextId === 'bostanliq' ? 'Fort Lupton' : nextId === 'chimgan' ? 'Loveland Pass' : next.name;
-    if (Math.abs(turn) < 0.35) return { arrow: 'straight', text: `Continue towards ${name}`, distance: toEnd, remaining: toEnd + rest, route };
+    const name = nextDir > 0 ? `${next.name} towards ${next.towards}` : next.from === 'CITY' ? `${next.name} towards Denver` : next.name;
+    if (Math.abs(turn) < 0.35) return { arrow: 'straight', text: `At the junction, keep straight on ${name}`, distance: toEnd, remaining: toEnd + rest, route };
     const side = turn > 0 ? 'left' : 'right';
-    return { arrow: side, text: `At the junction, turn ${side} towards ${name}`, distance: toEnd, remaining: toEnd + rest, route };
+    return { arrow: side, text: `At the junction, turn ${side} onto ${name}`, distance: toEnd, remaining: toEnd + rest, route };
   }
 
   /** Last directions given outside an intersection: kept while turning through one. */
@@ -223,7 +226,7 @@ export class Navigator {
         const next = step(loc.node, d);
         if (inBounds(next)) return this.fromCity(next, d, PITCH, x, z, target);
         // Leaving the grid at an exit.
-        const exitId = Object.keys(EXITS).find((id) => EXITS[id].node.i === loc.node.i && EXITS[id].node.j === loc.node.j && EXITS[id].out === d);
+        const exitId = Object.keys(this.EXITS).find((id) => this.EXITS[id].node.i === loc.node.i && this.EXITS[id].node.j === loc.node.j && this.EXITS[id].out === d);
         if (exitId) return this.guideOnRoad(this.road(exitId), 10, 1, x, z, target);
         return this.fromCity(loc.node, opposite(d), 0, x, z, target);
       }
@@ -239,7 +242,7 @@ export class Navigator {
   }
 
   private guideOnRoad(road: RegionalRoad, t: number, dir: 1 | -1, x: number, z: number, target: Depot): Guidance {
-    const [a, b] = ENDS[road.id];
+    const [a, b] = this.ENDS[road.id];
     const goal = this.placeOf(target);
     const via = (from: string) => this.roadPath(from, goal);
     // Options: carry on to whichever end this direction leads, or turn around.
