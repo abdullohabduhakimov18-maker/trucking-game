@@ -197,7 +197,7 @@ export class City {
     split(inner.z0 + ns + 1, inner.z1 - ns - 1, !alongZ, cz, (a, c, d) => ({ z0: a, z1: c, x0: inner.x1 - d, x1: inner.x1 }), 0);
     // Parking bays nose-in along both sides of the alley, about half of them taken.
     const BAY = 2.8, DEPTH = 5.4;
-    const occupancy = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 0.25 : 0.5;
+    const occupancy = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 0.15 : 0.35;
     for (const side of [-1, 1]) {
       const from = alongZ ? lot.z0 + 1 : lot.x0 + 1, to = alongZ ? lot.z1 - 1 : lot.x1 - 1;
       for (let a = from + BAY / 2; a < to - BAY / 2; a += BAY) {

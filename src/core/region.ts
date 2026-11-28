@@ -59,13 +59,13 @@ export function natural(x: number, z: number): number {
   // The Rockies: rise west of x = -1800, high from -6000 to -14000, down to the Grand Valley by -17500.
   const rise = smoothstep(-1800, -6300, x), fall = smoothstep(-14000, -17500, x);
   const high = rise * (1 - 0.65 * fall);
-  h += 540 * high + 260 * high * (ridged(x * 0.0009, z * 0.0009, 4) - 0.35);
+  if (high > 0) h += 540 * high + 260 * high * (ridged(x * 0.0009, z * 0.0009, 4) - 0.35);
   // Canyon country beyond: mesas.
   const utah = smoothstep(-17500, -19500, x);
-  h += utah * 60 * Math.round(fbm(x * 0.0015, z * 0.0015, 3) * 3);
+  if (utah > 0) h += utah * 60 * Math.round(fbm(x * 0.0015, z * 0.0015, 3) * 3);
   // Raton Mesa.
   const dr = Math.hypot(x - RATON.x, z - RATON.z);
-  h += RATON.height * Math.max(0, 1 - dr / RATON.radius) ** 1.4 * (0.8 + 0.4 * ridged(x * 0.0013, z * 0.0013, 3));
+  if (dr < RATON.radius) h += RATON.height * (1 - dr / RATON.radius) ** 1.4 * (0.8 + 0.4 * ridged(x * 0.0013, z * 0.0013, 3));
   // Lake Dillon sits in a broad basin.
   const dl = Math.hypot(x - LAKE.x, z - LAKE.z);
   if (dl < LAKE.radius + 900) h = LAKE.level + 4 + (h - LAKE.level - 4) * smoothstep(LAKE.radius, LAKE.radius + 900, dl);
@@ -74,11 +74,12 @@ export function natural(x: number, z: number): number {
 
 /** The landscape with river valleys cut into it. */
 function carved(x: number, z: number): number {
-  let h = natural(x, z);
+  const n = natural(x, z);
+  let h = n;
   for (const r of RIVERS) {
     const d = distToLine(r.points, x, z, r.valley + 40);
     if (d > r.valley + 40) continue;
-    const bed = waterLevel(r, x, z) - 2.2;
+    const bed = n - r.depth + 2 - 2.2; // just under the water (see waterLevel)
     h = bed + (h - bed) * smoothstep(r.water * 0.6, r.valley + 40, d);
   }
   return h;

@@ -40,13 +40,21 @@ export class Minimap {
     ctx.strokeStyle = '#e4dfd2';
     ctx.lineCap = ctx.lineJoin = 'round';
     ctx.lineWidth = 12;
+    // Only what is on the map: everything else is skipped.
+    const view = RANGE * 1.5;
+    const inView = (px: number, pz: number) => Math.abs(px - x) < view && Math.abs(pz - z) < view;
+    ctx.beginPath();
     for (const road of this.region.roads) {
-      ctx.beginPath();
-      for (let k = 0; k < road.xs.length; k += 2) (k ? ctx.lineTo(road.xs[k], road.zs[k]) : ctx.moveTo(road.xs[k], road.zs[k]));
-      ctx.stroke();
+      let pen = false;
+      for (let k = 0; k < road.xs.length; k += 3) {
+        if (!inView(road.xs[k], road.zs[k])) { pen = false; continue; }
+        if (pen) ctx.lineTo(road.xs[k], road.zs[k]); else ctx.moveTo(road.xs[k], road.zs[k]);
+        pen = true;
+      }
     }
+    ctx.stroke();
     ctx.fillStyle = '#6b6f62';
-    for (const s of this.region.structures) ctx.fillRect(s.x0, s.z0, s.x1 - s.x0, s.z1 - s.z0);
+    for (const s of this.region.structures) if (inView(s.x0, s.z0)) ctx.fillRect(s.x0, s.z0, s.x1 - s.x0, s.z1 - s.z0);
     for (const d of this.region.depots) {
       ctx.fillStyle = '#5a6066'; ctx.fillRect(d.lot.x0, d.lot.z0, d.lot.x1 - d.lot.x0, d.lot.z1 - d.lot.z0);
       ctx.fillStyle = '#3c4650'; ctx.fillRect(d.house.x0, d.house.z0, d.house.x1 - d.house.x0, d.house.z1 - d.house.z0);

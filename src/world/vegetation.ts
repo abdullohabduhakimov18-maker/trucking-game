@@ -49,14 +49,14 @@ export function pineGeometry(slim = false): THREE.BufferGeometry {
   const bark = new THREE.Color(0x3f2e22);
   const H = slim ? 15 : 12.5, W = slim ? 2.2 : 3.4;
   const parts = [tint(new THREE.CylinderGeometry(0.12, 0.34, H * 0.9, 7).translate(0, H * 0.45, 0), () => bark)];
-  const tiers = slim ? 9 : 8;
+  const tiers = slim ? 7 : 6;
   for (let k = 0; k < tiers; k++) {
     const f = k / tiers;
     const y = 1.6 + f * (H - 3.2);
     const r = W * (1 - f) ** 0.9 + 0.35;
     const h = 2.6 - f * 0.9;
     // Each whorl droops: a cone whose rim hangs below its attachment point.
-    const cone = roughen(new THREE.ConeGeometry(r, h, 11, 2, true).translate(0, y + h * 0.35, 0), 0.5, 1.1);
+    const cone = roughen(new THREE.ConeGeometry(r, h, 9, 2, true).translate(0, y + h * 0.35, 0), 0.5, 1.1);
     parts.push(tint(cone, (vy, vx, vz) => {
       const out = Math.hypot(vx, vz) / r; // needle tips catch the light, the inside is dark
       return shade(slim ? 0x17301f : 0x1d3524, slim ? 0x3d5a37 : 0x4f6b4a, out * 0.8 + (vy - y) / h * 0.3);

@@ -211,13 +211,14 @@ export class Countryside {
     // between, and undergrowth close by. Each species keeps a pool of instances around the camera.
     const scale = MOBILE ? 0.5 : 1;
     const species: Array<[Species, THREE.BufferGeometry, number, number]> = [
-      ['spruce', pineGeometry(false), 1700, 1700], ['fir', pineGeometry(true), 1100, 1700], ['broadleaf', broadleafGeometry(), 1000, 1500],
-      ['aspen', aspenGeometry(), 1000, 1300], ['bush', bushGeometry(), 1600, 650],
+      ['spruce', pineGeometry(false), 1200, 1500], ['fir', pineGeometry(true), 700, 1500], ['broadleaf', broadleafGeometry(), 700, 1300],
+      ['aspen', aspenGeometry(), 650, 1100], ['bush', bushGeometry(), 900, 500],
     ];
     for (const [kind, geo, count, reach] of species) {
       const n = Math.round(count * scale);
       const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), n);
-      mesh.castShadow = kind !== 'bush';
+      // Thousands of instances: casting shadows would draw them all a second time every frame.
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       this.group.add(mesh);
@@ -441,9 +442,11 @@ export class Countryside {
 
   /** Plants and recycles trees around the truck. */
   update(x: number, z: number, all = false): void {
+    // A small slice of each frame (planting tests the terrain, which is not cheap).
+    const deadline = all ? Infinity : performance.now() + (MOBILE ? 1 : 1.5);
     for (const sp of this.trees) {
-      let budget = all ? Infinity : 40, dirty = false;
-      for (let i = 0; i < sp.x.length && budget > 0; i++) {
+      let budget = all ? Infinity : 30, dirty = false;
+      for (let i = 0; i < sp.x.length && budget > 0 && performance.now() < deadline; i++) {
         if ((sp.x[i] - x) ** 2 + (sp.z[i] - z) ** 2 < sp.reach * sp.reach) continue;
         this.plant(sp, i, x, z);
         dirty = true;

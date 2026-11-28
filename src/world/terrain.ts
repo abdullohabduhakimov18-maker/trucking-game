@@ -9,7 +9,8 @@ const SIZE = 3600;
 const CELLS = MOBILE ? 150 : 240;
 const STEP = SIZE / CELLS;
 const VERTS = (CELLS + 1) ** 2;
-const ROWS_PER_FRAME = 6;
+/** Milliseconds of each frame the background rebuild may use, so it never causes a stutter. */
+const BUDGET_MS = MOBILE ? 2.5 : 3.5;
 const FAR_LEVEL = -6;
 
 /** A flat ring in the XZ plane, facing up. */
@@ -85,14 +86,18 @@ export class Terrain {
     scene.add(this.far);
   }
 
+  /** When the current slice of rebuilding must hand back to the frame. */
+  private deadline = 0;
+
   update(x: number, z: number): void {
     const moved = Math.hypot(x - this.centre.x, z - this.centre.z);
-    if (!this.job && !(moved < 450)) {
+    if (!this.job && !(moved < 380)) {
       this.centre = { x, z };
       this.job = this.rebuild(this.patches[1 - this.active], x, z);
     }
     if (this.job) {
       const first = !this.patches[this.active].mesh.visible;
+      this.deadline = first ? Infinity : performance.now() + BUDGET_MS;
       do { if (this.job.next().done) { this.job = null; break; } } while (first);
     }
   }
@@ -116,8 +121,8 @@ export class Terrain {
         p.uv[v * 2] = x / 7; p.uv[v * 2 + 1] = z / 7;
         const near = this.region.nearest(x, z, 30);
         p.road[v] = near && near.distance < ROAD_HALF_WIDTH + 3 ? 1 : 0;
+        if ((i & 31) === 31 && performance.now() > this.deadline) yield;
       }
-      if (j % ROWS_PER_FRAME === 0) yield;
     }
     p.geo.attributes.position.needsUpdate = true;
     p.geo.attributes.uv.needsUpdate = true;
@@ -152,7 +157,7 @@ export class Terrain {
       const s = this.region.snow(x, z, y) * (1 - smoothstep(0.25, 0.5, slope) * 0.6);
       c.lerp(snow, s * 0.92);
       p.col[v * 3] = c.r; p.col[v * 3 + 1] = c.g; p.col[v * 3 + 2] = c.b;
-      if (v % ((CELLS + 1) * ROWS_PER_FRAME * 2) === 0) yield;
+      if ((v & 127) === 127 && performance.now() > this.deadline) yield;
     }
     p.geo.attributes.color.needsUpdate = true;
   }

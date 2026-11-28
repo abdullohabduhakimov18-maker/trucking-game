@@ -40,4 +40,5 @@ export const MOBILE = typeof matchMedia === 'function' && matchMedia('(pointer: 
 /** Diesel the rig's two saddle tanks hold, US gallons. */
 export const TANK_GALLONS = 200;
 
-export const SIM_HZ = 120;
+/** Physics steps per second (fewer on phones; rendering interpolates between them). */
+export const SIM_HZ = MOBILE ? 60 : 120;

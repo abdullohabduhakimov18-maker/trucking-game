@@ -297,8 +297,9 @@ export function buildCar(kind: CarKind = pick(['sedan', 'sedan', 'sedan', 'hatch
   alloy ??= new THREE.MeshStandardMaterial({ color: 0xc9ccd0, roughness: 0.25, metalness: 0.9 });
   dish ??= new THREE.MeshStandardMaterial({ color: 0x2a2c2f, roughness: 0.5, metalness: 0.6 });
   const b = new PartBuilder();
-  b.add(sideProfile(p.lower, p.width, 0.14, 2), body);
-  b.add(sideProfile(p.cabin, p.width - 0.2, 0.08, 1), MAT.glass);
+  b.plain = lite;
+  b.add(sideProfile(p.lower, p.width, 0.14, lite ? 1 : 2), body);
+  b.add(sideProfile(p.cabin, p.width - 0.2, 0.08, lite ? 0 : 1), MAT.glass);
   const roofTop = Math.max(...p.cabin.map(([, y]) => y));
   const roofFront = p.cabin[1][0], roofBack = p.cabin[2][0];
   b.box(p.width - 0.22, 0.08, roofFront - roofBack - 0.1, body, { y: roofTop - 0.01, z: -(roofFront + roofBack) / 2 }, 0.035);

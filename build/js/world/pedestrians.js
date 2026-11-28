@@ -44,7 +44,7 @@ export class Pedestrians {
         const hair = new THREE.SphereGeometry(0.122, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.55).scale(0.95, 1, 1.02);
         const add = (geo, mat, pivot, swing) => {
             const mesh = new THREE.InstancedMesh(geo, mat.clone(), count);
-            mesh.castShadow = true;
+            mesh.castShadow = swing === 0 && pivot[1] === 0; // only the body: limbs and heads add little
             mesh.frustumCulled = false;
             scene.add(mesh);
             this.parts.push({ mesh, pivot: new THREE.Vector3(...pivot), swing });

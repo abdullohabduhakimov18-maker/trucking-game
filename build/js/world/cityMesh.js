@@ -530,7 +530,7 @@ export class CityMesh {
                     if (isPaint)
                         inst.setColorAt(i, tint.setHex(CAR_PAINT[p.seed % CAR_PAINT.length]));
                 });
-                inst.castShadow = true;
+                inst.castShadow = false;
                 inst.receiveShadow = true;
                 this.group.add(inst);
             });

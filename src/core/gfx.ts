@@ -139,8 +139,12 @@ export class PartBuilder {
     return this;
   }
 
+  /** Build every box square-edged (for distant or numerous models). */
+  plain = false;
+
   box(w: number, h: number, d: number, mat: THREE.Material, p: Placement = {}, radius = 0): this {
-    const r = Math.min(radius, w / 2.01, h / 2.01, d / 2.01);
+    // Rounding only where it shows: tiny parts stay plain boxes (a rounded box is ~20x the triangles).
+    const r = this.plain || radius < 0.025 ? 0 : Math.min(radius, w / 2.01, h / 2.01, d / 2.01);
     return this.add(r > 0 ? new RoundedBoxGeometry(w, h, d, 2, r) : new THREE.BoxGeometry(w, h, d), mat, p);
   }
 

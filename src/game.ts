@@ -116,6 +116,7 @@ export class Game {
   private readonly mirrors: Mirror[];
   private readonly mirrorView = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
 
+  private frame = 0;
   private hitCooldown = 0;
   private slideCooldown = 0;
   private hudTimer = 0;
@@ -156,7 +157,7 @@ export class Game {
     const start = this.here.start;
     this.truck.place(start.x, start.z, start.heading);
     this.applyCareer();
-    this.traffic = new Traffic(this.scene, MOBILE ? 20 : 34);
+    this.traffic = new Traffic(this.scene, MOBILE ? 14 : 28);
     this.traffic.reset(start.x, start.z);
     this.roadTraffic = new RoadTraffic(this.scene, this.region, MOBILE ? 10 : 16);
     this.mirrors = ([-1, 1] as const).map((side) => this.makeMirror(side));
@@ -881,7 +882,7 @@ export class Game {
   // ---------------------------------------------------------------- presentation
 
   private makeMirror(side: -1 | 1): Mirror {
-    const camera = new THREE.PerspectiveCamera(30, 150 / 220, 0.5, 2500);
+    const camera = new THREE.PerspectiveCamera(30, 150 / 220, 0.5, 450);
     const target = new THREE.WebGLRenderTarget(192, 288, { type: THREE.HalfFloatType });
     const scene = new THREE.Scene();
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: target.texture, side: THREE.DoubleSide }));
@@ -892,7 +893,9 @@ export class Game {
 
   private render(): void {
     const r = this.renderer;
-    r.shadowMap.needsUpdate = true;
+    this.frame++;
+    // Shadows follow the rig every frame on a computer, every other frame on a phone.
+    r.shadowMap.needsUpdate = !MOBILE || this.frame % 2 === 0;
     r.render(this.scene, this.camera);
     if (!this.mirrorsOn || (this.state !== 'driving' && this.state !== 'paused')) return;
     const rects = this.hud.mirrorRects();
@@ -903,13 +906,16 @@ export class Game {
       const rect = rects[m.side < 0 ? 0 : 1] ?? rects[i];
       const pos = cab.localToWorld(new THREE.Vector3(m.side * 1.6, 3.05, -2.75));
       const look = cab.localToWorld(new THREE.Vector3(m.side * 2.4, 1.6, 25));
-      m.camera.position.copy(pos);
-      m.camera.lookAt(look);
-      m.camera.aspect = rect.w / rect.h;
-      m.camera.updateProjectionMatrix();
-      r.setRenderTarget(m.target);
-      r.render(this.scene, m.camera);
-      r.setRenderTarget(null);
+      // Each mirror redraws the world on alternate frames (30 updates a second is plenty for a mirror).
+      if (this.frame % 2 === i) {
+        m.camera.position.copy(pos);
+        m.camera.lookAt(look);
+        m.camera.aspect = rect.w / rect.h;
+        m.camera.updateProjectionMatrix();
+        r.setRenderTarget(m.target);
+        r.render(this.scene, m.camera);
+        r.setRenderTarget(null);
+      }
       r.setViewport(rect.x, rect.y, rect.w, rect.h);
       r.setScissor(rect.x, rect.y, rect.w, rect.h);
       r.setScissorTest(true);

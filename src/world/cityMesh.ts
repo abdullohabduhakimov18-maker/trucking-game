@@ -436,7 +436,7 @@ export class CityMesh {
           inst.setMatrixAt(i, m.compose(pos.set(p.x, 0, p.z), q.setFromAxisAngle(up, p.heading), one));
           if (isPaint) inst.setColorAt(i, tint.setHex(CAR_PAINT[p.seed % CAR_PAINT.length]));
         });
-        inst.castShadow = true;
+        inst.castShadow = false;
         inst.receiveShadow = true;
         this.group.add(inst);
       });
