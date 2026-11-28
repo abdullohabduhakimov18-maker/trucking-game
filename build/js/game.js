@@ -255,10 +255,6 @@ export class Game {
         const offer = this.offers[index];
         if (!offer || this.state !== 'menu')
             return;
-        if (offer.level > this.career.level) {
-            this.hud.toast(`Reach level ${offer.level} to take loads to ${offer.depot.place}`, 2.5);
-            return;
-        }
         this.job = acceptOffer(offer);
         this.truck.damage = 0;
         this.truck.parkingBrake = true;

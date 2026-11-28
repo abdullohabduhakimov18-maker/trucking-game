@@ -103,7 +103,7 @@ export class Hud {
     showMenu(offers, career, handlers) {
         const lvl = career.level;
         this.offerGrid.replaceChildren(...offers.map((o, i) => {
-            const locked = o.level > lvl;
+            const locked = false; // every load is open to every driver
             const row = (label, value) => el('div', 'row', el('span', '', label), el('b', '', value));
             const info = PLACE_INFO[o.depot.place];
             const card = el('button', `sign offer${locked ? ' locked' : ''}`, el('span', 'k', locked ? `Level ${o.level}` : String(i + 1)), el('div', 'tier', `${o.depot.place === 'City' ? 'Denver' : o.depot.place} · ${info?.blurb ?? ''}`), el('div', 'd', o.depot.name), row(`${o.cargo.name} · ${formatPounds(o.cargo.tonnes)}`, TRAILER_NAMES[o.cargo.trailer] ?? ''), row('Distance', `about ${formatMiles(o.metres)}`), row('Deliver within', formatDuration(o.deadline)), row('Pays', formatMoney(o.pay)));

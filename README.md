@@ -29,7 +29,7 @@ Downtown Denver has traffic lights on mast arms, walk signals, and people who cr
 
 ## Career
 
-You earn money and XP for each delivery and get up to five stars. Stars drop for lateness, damage and fines. As your level rises, farther and harder destinations unlock: Fort Collins, Pueblo and Cheyenne at level 2; Lake Dillon, Loveland Pass, North Platte and Goodland at 3; Grand Junction and Santa Fe at 4; Green River, Utah at 5. Spend money in the garage on engine remaps, brake upgrades and winter tyres. Progress is saved in your browser.
+You earn money and XP for each delivery and get up to five stars. Stars drop for lateness, damage and fines. Every load is open from the start, wherever it goes. Levels go up with XP as a measure of your career. Spend money in the garage on engine remaps, brake upgrades and winter tyres. Progress is saved in your browser.
 
 ## Run it
 

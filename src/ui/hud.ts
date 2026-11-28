@@ -165,7 +165,7 @@ export class Hud {
   showMenu(offers: readonly JobOffer[], career: Career, handlers: MenuHandlers): void {
     const lvl = career.level;
     this.offerGrid.replaceChildren(...offers.map((o, i) => {
-      const locked = o.level > lvl;
+      const locked = false; // every load is open to every driver
       const row = (label: string, value: string) => el('div', 'row', el('span', '', label), el('b', '', value));
       const info = PLACE_INFO[o.depot.place];
       const card = el('button', `sign offer${locked ? ' locked' : ''}`,
